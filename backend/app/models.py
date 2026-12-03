@@ -12,7 +12,7 @@ class User(Base):
     name = Column(String(50), unique=True, nullable=False) # 동명이인은 관리자가 등록 시 구분 이름(예: 홍길동B)을 직접 입력 - 계좌이체 입금자명 매칭에도 그대로 쓰이므로 유일해야 함
     phone = Column(String(20), unique=True, nullable=True, index=True) # 로그인 ID (하이픈 없는 숫자로 정규화해서 저장)
     role = Column(String(20), default="USER") # USER, ADMIN, MERCHANT
-    user_type = Column(String(20), default="GENERAL") # GENERAL, SENIOR
+    user_type = Column(String(20), default="GENERAL") # GENERAL, SENIOR, CHILD(초등학생) - SENIOR/CHILD는 같은 할인가(price_senior)
     # 생년월일 - 있으면 회원 유형(시니어/일반)을 만 나이로 자동 판정한다(services/member_age.py).
     # 예전엔 나이만 아는 회원용 birth_year(출생연도)도 있었는데, 교인 명단에 생년월일이 생겨서 뺐다.
     birth_date = Column(Date, nullable=True)

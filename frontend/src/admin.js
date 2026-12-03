@@ -1747,7 +1747,7 @@ function renderMemberFeedCard(u) {
     <div class="member-card-info">
       <div class="member-card-name">
         <span class="status-dot ${dotClass}"></span>${u.name}
-        ${u.user_type === 'SENIOR' ? '<span class="badge-tag badge-senior" style="margin-left: 0.4rem;">시니어</span>' : ''}
+        ${isDiscountType(u.user_type) ? `<span class="badge-tag badge-senior" style="margin-left: 0.4rem;">${userTypeLabel(u.user_type)}</span>` : ''}
         ${u.status === 'INACTIVE' ? '<span class="badge-tag badge-inactive" style="margin-left: 0.4rem;">비활성</span>' : ''}
         ${u.is_admin ? '<span class="badge-tag badge-admin" style="margin-left: 0.4rem;">관리자</span>' : ''}
       </div>
@@ -2039,7 +2039,8 @@ function renderMemberDetail() {
   // 기본값(일반/활성)은 배지로 안 띄운다(#admin-b, 회원 앱에서 "일반" 배지를 뺀 것과 같은
   // 원칙) - 시니어/정지처럼 평소와 다를 때만 보여야 눈에 들어온다.
   const badge = document.getElementById("detail-member-badge");
-  badge.style.display = user.user_type === 'SENIOR' ? "" : "none";
+  badge.style.display = isDiscountType(user.user_type) ? "" : "none";
+  badge.innerText = userTypeLabel(user.user_type);
   const statusEl = document.getElementById("detail-member-status");
   // 비활성(INACTIVE)은 이름 옆 스위치가 이미 보여주므로 칩은 정지일 때만 띄운다(#inactive).
   statusEl.style.display = user.status === "SUSPENDED" ? "" : "none";
@@ -2379,10 +2380,15 @@ async function loadDetailMemberPhoto(user) {
   img.style.display = "";
 }
 
-// 생년월일을 입력하면 회원 구분을 만 나이 기준(70세 이상 시니어)으로 맞춰 보여준다. 생년월일이
-// 있으면 서버(services/member_age.py)가 저장할 때 어차피 이 기준으로 정하므로, 화면도 미리 맞춘다.
+// 생년월일을 입력하면 회원 구분을 서버(services/member_age.py)와 같은 기준으로 맞춰 보여준다 -
+// 만 70세 이상 시니어, 태어난 해 기준 한국 나이 8~13세(초등학생) 어린이(2026-12-03), 그 밖은 일반.
+// 생년월일이 있으면 서버가 저장할 때 어차피 이 기준으로 정하므로, 화면도 미리 맞춘다.
 // 나이 입력칸(출생연도 저장)은 교인 명단에 생년월일이 생겨서 뺐다(2026-10-25).
 const SENIOR_AGE = 70;
+const CHILD_KOREAN_AGE = [8, 13];
+// 시니어와 어린이는 같은 할인가(price_senior, "시니어/어린이 가격")를 쓴다.
+function isDiscountType(t) { return t === "SENIOR" || t === "CHILD"; }
+function userTypeLabel(t) { return t === "SENIOR" ? "시니어" : t === "CHILD" ? "어린이" : "일반"; }
 function suggestSeniorType(typeId, birthId) {
   const birth = document.getElementById(birthId).value;
   if (!birth) return;
@@ -2390,7 +2396,9 @@ function suggestSeniorType(typeId, birthId) {
   const beforeBirthday = t.getMonth() < b.getMonth() || (t.getMonth() === b.getMonth() && t.getDate() < b.getDate());
   const age = t.getFullYear() - b.getFullYear() - (beforeBirthday ? 1 : 0);
   if (Number.isNaN(age)) return;
-  document.getElementById(typeId).value = age >= SENIOR_AGE ? "SENIOR" : "GENERAL";
+  const koreanAge = t.getFullYear() - b.getFullYear() + 1;
+  document.getElementById(typeId).value = age >= SENIOR_AGE ? "SENIOR"
+    : (koreanAge >= CHILD_KOREAN_AGE[0] && koreanAge <= CHILD_KOREAN_AGE[1]) ? "CHILD" : "GENERAL";
 }
 
 async function toggleDetailUserStatus() {
@@ -3607,10 +3615,10 @@ function openEditUserModal(userId) {
   editingUserId = userId;
 
   document.getElementById("admin-user-edit-name").innerText =
-    `${user.name} (${user.user_type === 'SENIOR' ? '시니어' : '일반'} · 잔액 ${user.credit_balance.toLocaleString()}원)`;
+    `${user.name} (${userTypeLabel(user.user_type)} · 잔액 ${user.credit_balance.toLocaleString()}원)`;
   document.getElementById("edit-user-name").value = user.name || "";
   document.getElementById("edit-user-phone").value = user.phone || "";
-  document.getElementById("edit-user-type").value = user.user_type === "SENIOR" ? "SENIOR" : "GENERAL";
+  document.getElementById("edit-user-type").value = isDiscountType(user.user_type) ? user.user_type : "GENERAL";
   document.getElementById("edit-user-birth-date").value = user.birth_date || "";
   document.getElementById("edit-user-password").value = "";
   renderEditModalStatusButton(user);
@@ -3953,7 +3961,7 @@ function renderKioskDetail() {
            렌더링(populateKioskMenuData)과 동일한 문구 포맷으로 맞춘다. -->
       <select class="form-control kiosk-default-product-select" style="margin-bottom: 0;" onchange="autoSaveKiosk(${k.id})">
         <option value="">-- 기본 결제 없음 (메뉴 선택 필수) --</option>
-        ${products.map(p => `<option value="${p.id}" ${k.default_product_id === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.price_general === p.price_senior ? `${p.price_general.toLocaleString()}원` : `일반: ${p.price_general.toLocaleString()}원 / 시니어: ${p.price_senior.toLocaleString()}원`})</option>`).join('')}
+        ${products.map(p => `<option value="${p.id}" ${k.default_product_id === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.price_general === p.price_senior ? `${p.price_general.toLocaleString()}원` : `일반: ${p.price_general.toLocaleString()}원 / 시니어·어린이: ${p.price_senior.toLocaleString()}원`})</option>`).join('')}
       </select>
 
       <!-- 설정 진입 방식(키오스크마다, 2026-11-21) - 예전엔 설정 탭에서 모든 키오스크에 한꺼번에 적용했다. -->
@@ -4088,7 +4096,7 @@ function toggleKioskProduct(kioskId, productId) {
 function menuPriceLinesHtml(p) {
   if (p.price_general === p.price_senior) return `<div class="menu-price">${p.price_general.toLocaleString()}원</div>`;
   return `<div class="menu-price">일반 ${p.price_general.toLocaleString()}원</div>
-              <div class="menu-price-senior">시니어 ${p.price_senior.toLocaleString()}원</div>`;
+              <div class="menu-price-senior">시니어·어린이 ${p.price_senior.toLocaleString()}원</div>`;
 }
 
 // 키오스크 설정 진입 방식 - PIN(공용 관리자 PIN) / QR·NFC(관리자 권한 회원의 QR 코드나 NFC 카드).

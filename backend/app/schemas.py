@@ -22,7 +22,7 @@ class UserBase(BaseModel):
     name: str
     phone: Optional[str] = None
     role: str = "USER" # USER, ADMIN, MERCHANT
-    user_type: str = "GENERAL" # GENERAL, SENIOR
+    user_type: str = "GENERAL" # GENERAL, SENIOR, CHILD
     birth_date: Optional[date] = None
     church_position: Optional[str] = None
     church_group: Optional[str] = None
@@ -33,7 +33,7 @@ class UserProxyCreate(BaseModel):
     """관리자 대리 회원 등록. 동명이인은 관리자가 구분되는 이름(예: 홍길동B)을 직접 입력한다."""
     name: str
     phone: str
-    user_type: str = "GENERAL" # GENERAL, SENIOR
+    user_type: str = "GENERAL" # GENERAL, SENIOR, CHILD
     birth_date: Optional[date] = None  # 있으면 회원 유형은 만 나이로 자동(services/member_age.py)
     bank_name: Optional[str] = None
     account_number: Optional[str] = None

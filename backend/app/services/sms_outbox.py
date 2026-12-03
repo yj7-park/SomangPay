@@ -41,13 +41,17 @@ def validate_phone(raw: str) -> str:
     return phone
 
 
-def blocked_recipient(db: Session, phone: str, user_id: Optional[int]) -> Optional[models.User]:
+def blocked_recipient(db: Session, phone: str, user_id: Optional[int], source: Optional[str] = None) -> Optional[models.User]:
     """받는 사람이 ACTIVE가 아닌 회원(비활성 INACTIVE / 정지 SUSPENDED)이면 그 회원을 돌려준다(#inactive).
-    회원 지정 없이 번호만 넣은 문자도 그 번호의 회원이 있으면 똑같이 막는다."""
+    회원 지정 없이 번호만 넣은 문자도 그 번호의 회원이 있으면 똑같이 막는다.
+    예외(2026-12-03): 첫 로그인 인증 문자(source="activation")는 가입 전 비활성 회원에게도 보낸다 -
+    비활성 회원이 직접 가입(문자 인증 + 비밀번호)하면 활성이 되는 흐름이라."""
     user = db.get(models.User, user_id) if user_id else None
     if user is None and phone:
         user = db.query(models.User).filter(models.User.phone == phone).first()
     if user is not None and user.status != "ACTIVE":
+        if source == "activation" and user.status == "INACTIVE" and not user.password_set:
+            return None
         return user
     return None
 
@@ -68,7 +72,7 @@ def enqueue_sms(
         raise ValueError("보낼 내용을 입력하세요.")
     if len(text) > SMS_BODY_MAX_LEN:
         raise ValueError(f"내용은 {SMS_BODY_MAX_LEN}자 이내로 입력하세요.")
-    blocked = blocked_recipient(db, phone, user_id)
+    blocked = blocked_recipient(db, phone, user_id, source)
     if blocked is not None:
         raise ValueError(f"{blocked.name}님은 {'비활성' if blocked.status == 'INACTIVE' else '정지'} 회원이라 문자를 보낼 수 없습니다.")
 
@@ -140,7 +144,7 @@ def claim_messages(db: Session, device_id: str, device_name: Optional[str], limi
     sendable = []
     for row in rows:
         # 대기열에 들어간 뒤 비활성/정지로 바뀐 회원에게는 보내지 않는다(#inactive).
-        blocked = blocked_recipient(db, row.to_phone, row.user_id)
+        blocked = blocked_recipient(db, row.to_phone, row.user_id, row.source)
         if blocked is not None:
             row.status = "FAILED"
             row.error = "받는 회원이 비활성/정지 상태라 발송하지 않음"

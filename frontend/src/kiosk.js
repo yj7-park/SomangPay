@@ -957,7 +957,7 @@ async function loadProducts() {
         // 일반/시니어 가격이 같으면 금액만(2026-11-21 사용자 요청)
         opt.innerText = p.price_general === p.price_senior
           ? `${p.name} (${p.price_general.toLocaleString()}원)`
-          : `${p.name} (일반: ${p.price_general.toLocaleString()}원 / 시니어: ${p.price_senior.toLocaleString()}원)`;
+          : `${p.name} (일반: ${p.price_general.toLocaleString()}원 / 시니어·어린이: ${p.price_senior.toLocaleString()}원)`;
         select.appendChild(opt);
       });
       if (currentDefaultProductId) {
@@ -1058,7 +1058,7 @@ function renderKioskProducts() {
           ${p.price_general === p.price_senior
             ? `<div class="menu-price">${p.price_general.toLocaleString()}원</div>`
             : `<div class="menu-price">일반: ${p.price_general.toLocaleString()}원</div>
-          <div class="menu-price-senior">시니어: ${p.price_senior.toLocaleString()}원</div>`}
+          <div class="menu-price-senior">시니어·어린이: ${p.price_senior.toLocaleString()}원</div>`}
         </div>
       </div>
       <div class="touch-qty-box" onclick="event.stopPropagation()">
@@ -1415,7 +1415,7 @@ function renderRecentPaymentsUI() {
     return;
   }
   list.innerHTML = recentPaymentsList.map((p, i) => {
-    const isSenior = p.userType === "시니어";
+    const isSenior = p.userType === "시니어" || p.userType === "어린이"; // 할인가 회원(시니어/어린이)
     const badgeColor = isSenior ? "#f59e0b" : "#6781c0";
     const badgeBg = isSenior ? "rgba(245,158,11,0.15)" : "rgba(103,129,192,0.15)";
     // 이 피드에서만 시간 표기를 손본다(formatHistoryTime은 admin/user 내역과 공유라 안 건드림):
@@ -1859,7 +1859,7 @@ function renderKioskAssignedChecklist() {
       <div>
         <div class="menu-name">${p.name}</div>
         <div class="menu-price">일반 ${p.price_general.toLocaleString()}원</div>
-        <div class="menu-price-senior">시니어 ${p.price_senior.toLocaleString()}원</div>
+        <div class="menu-price-senior">시니어·어린이 ${p.price_senior.toLocaleString()}원</div>
       </div>
     </div>
   `).join("");
@@ -1923,7 +1923,7 @@ async function loadKioskUsersForCardIssue() {
     const res = await kioskAdminFetch(`${API_BASE}/users`);
     if (res.ok) {
       const users = await res.json();
-      select.innerHTML = '<option value="">-- 어르신/회원 선택 --</option>' + users.map(u => `<option value="${u.id}">[${u.user_type === 'SENIOR' ? '시니어' : '일반'}] ${u.name} (${u.phone || u.account_number || '연락처없음'})</option>`).join("");
+      select.innerHTML = '<option value="">-- 어르신/회원 선택 --</option>' + users.map(u => `<option value="${u.id}">[${u.user_type === 'SENIOR' ? '시니어' : u.user_type === 'CHILD' ? '어린이' : '일반'}] ${u.name} (${u.phone || u.account_number || '연락처없음'})</option>`).join("");
     }
   } catch (e) {
     console.error("loadKioskUsersForCardIssue error:", e);
@@ -2001,7 +2001,7 @@ function showModal(isSuccess, data) {
       <div class="modal-result-icon" style="color: var(--accent-emerald);" data-icon="check"></div>
       <h1 class="modal-result-title" style="color: var(--text-main);">결제 승인 완료</h1>
       <div class="modal-result-name-row">
-        <span class="badge-tag ${data.user_type === '시니어' ? 'badge-senior' : 'badge-general'}">${data.user_type}</span>
+        <span class="badge-tag ${data.user_type === '시니어' || data.user_type === '어린이' ? 'badge-senior' : 'badge-general'}">${data.user_type}</span>
         <strong class="modal-result-name" style="color: var(--text-main);">${data.user_name}님</strong>
       </div>
       <!-- #redesign - 차감 금액을 먼저(위), 남은 잔액을 그 아래에 둔다. 세로 공간이 부족해

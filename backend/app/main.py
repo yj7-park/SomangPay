@@ -168,7 +168,11 @@ def _login_block_reason(user: Optional[models.User]) -> Optional[str]:
     if not user:
         return "등록되지 않은 번호예요. 교회 사무실에 문의해 주세요."
     if user.status == "INACTIVE":
-        return "아직 이용이 열리지 않은 계정이에요. 교회 사무실에 문의해 주세요."
+        # 가입 전 비활성 회원은 문자 인증 + 비밀번호 설정으로 직접 가입하면 활성이 된다(2026-12-03).
+        # 비밀번호를 정한 뒤 관리자가 비활성으로 바꾼 회원만 막는다.
+        if account_activation.can_activate(user):
+            return None
+        return "이용이 중지된 계정이에요. 교회 사무실에 문의해 주세요."
     if user.status != "ACTIVE":
         return "이용이 정지된 계정이에요. 교회 사무실에 문의해 주세요."
     return None
@@ -177,8 +181,8 @@ def _login_block_reason(user: Optional[models.User]) -> Optional[str]:
 @app.post("/api/users/login/check", response_model=schemas.LoginCheckResponse)
 def user_login_check(req: schemas.LoginCheckRequest, db: Session = Depends(get_db)):
     """로그인 1단계(휴대폰 번호만) - 회원 앱이 다음 화면을 고른다(2026-10-25 사용자 요청 플로우).
-    비밀번호를 정한 활성 회원 → 비밀번호 입력, 활성인데 아직 가입 전 → 문자 인증,
-    그 밖(없는 번호/비활성/정지)은 400으로 안내 문구."""
+    비밀번호를 정한 활성 회원 → 비밀번호 입력, 아직 가입 전(활성 또는 비활성) → 문자 인증,
+    그 밖(없는 번호/가입 후 비활성/정지)은 400으로 안내 문구."""
     user = db.query(models.User).filter(models.User.phone == normalize_phone(req.phone)).first()
     reason = _login_block_reason(user)
     if reason:
@@ -293,8 +297,9 @@ def verify_activation_code(req: schemas.ActivationVerifyRequest, db: Session = D
 
 
 @app.post("/api/users/activation/complete", response_model=schemas.UserLoginResponse)
-def complete_activation(req: schemas.ActivationCompleteRequest, db: Session = Depends(get_db)):
-    user = _activation_call(account_activation.complete, db, req.activation_token, req.new_password)
+async def complete_activation(req: schemas.ActivationCompleteRequest, db: Session = Depends(get_db)):
+    user = await run_in_threadpool(_activation_call, account_activation.complete, db, req.activation_token, req.new_password)
+    await notify_admins(["users"])  # 비활성 → 활성으로 바뀌었을 수 있어 회원 목록 갱신
     return schemas.UserLoginResponse(
         id=user.id, username=user.username, name=user.name, phone=user.phone,
         role=user.role, user_type=user.user_type, bank_name=user.bank_name,
@@ -1329,7 +1334,7 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
             continue
 
         # 회원 유형에 따라 가격 결정 (SENIOR vs GENERAL)
-        unit_price = product.price_senior if user.user_type == "SENIOR" else product.price_general
+        unit_price = product.price_senior if user.user_type in member_age.DISCOUNT_TYPES else product.price_general
         item_total = unit_price * item.quantity
         total_amount += item_total
         item_summaries.append(f"{product.name} x{item.quantity} ({unit_price:,}원)")
@@ -1425,7 +1430,7 @@ async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends
         category="payment", entity_id=user.id
     )
 
-    user_type_label = "시니어" if user.user_type == "SENIOR" else "일반"
+    user_type_label = member_age.type_label(user.user_type)
 
     return schemas.PaymentResponse(
         transaction_code=tx_success.transaction_code,

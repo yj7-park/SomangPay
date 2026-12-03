@@ -51,6 +51,13 @@ def needs_activation(user: models.User) -> bool:
     return user.role != "ADMIN" and not user.password_set
 
 
+def can_activate(user: models.User) -> bool:
+    """문자 인증 + 비밀번호 설정으로 가입할 수 있는 회원 - 활성 회원, 또는 아직 가입 전인 비활성 회원
+    (2026-12-03: 비활성 회원도 직접 가입하면 활성이 된다. 비밀번호를 정한 뒤 관리자가 비활성으로 바꾼
+    회원은 여기 안 들어와서 계속 막힌다)."""
+    return user.status == "ACTIVE" or (user.status == "INACTIVE" and not user.password_set)
+
+
 def mask_phone(phone: str) -> str:
     d = phone or ""
     return f"{d[:3]}-****-{d[-4:]}" if len(d) == 11 else d
@@ -82,9 +89,7 @@ def _sms_state(row: models.UserActivationCode, sms: models.SmsOutbox, now: datet
 def request_code(db: Session, user: models.User) -> models.UserActivationCode:
     if not needs_activation(user):
         raise ActivationError("이미 비밀번호를 정한 계정이에요. 비밀번호로 로그인해 주세요.")
-    if user.status == "INACTIVE":
-        raise ActivationError("아직 이용이 열리지 않은 계정이에요. 교회 사무실에 문의해 주세요.", 403)
-    if user.status != "ACTIVE":
+    if not can_activate(user):
         raise ActivationError("이용이 정지된 계정이에요. 교회 사무실에 문의해 주세요.", 403)
     if not user.phone:
         raise ActivationError("등록된 휴대폰 번호가 없어요. 교회 사무실에 문의해 주세요.")
@@ -171,7 +176,7 @@ def complete(db: Session, activation_token: str, new_password: str) -> models.Us
     if not user_id:
         raise ActivationError("인증 시간이 지났어요. 처음부터 다시 진행해 주세요.", 401)
     user = db.get(models.User, user_id)
-    if not user or user.status != "ACTIVE":
+    if not user or not can_activate(user):
         raise ActivationError("계정을 찾을 수 없어요. 교회 사무실에 문의해 주세요.", 404)
     if not needs_activation(user):
         raise ActivationError("이미 비밀번호를 정한 계정이에요. 비밀번호로 로그인해 주세요.")
@@ -180,6 +185,7 @@ def complete(db: Session, activation_token: str, new_password: str) -> models.Us
         raise ActivationError(f"비밀번호는 {PASSWORD_MIN_LEN}자 이상으로 정해 주세요.")
     user.password_hash = security.hash_password(password)
     user.password_set = True
+    user.status = "ACTIVE"  # 비활성 회원은 가입을 마치면 활성(2026-12-03)
     db.commit()
     db.refresh(user)
     return user

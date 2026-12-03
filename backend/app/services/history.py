@@ -5,6 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.services import member_age
 
 
 def _bank_items(db: Session, user_id: int, before: Optional[datetime.datetime], limit: int) -> List[schemas.HistoryItemResponse]:
@@ -126,7 +127,7 @@ def get_kiosk_payment_history_page(
         items.append(schemas.KioskPaymentHistoryItem(
             user_id=user.id if user else None,
             user_name=user.name if user else "탈퇴한 회원",
-            user_type="시니어" if (user and user.user_type == "SENIOR") else "일반",
+            user_type=member_age.type_label(user.user_type if user else None),
             amount=p.amount,
             balance_after=p.balance_after,
             product_details=p.product_details,
