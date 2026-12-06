@@ -697,8 +697,20 @@ async function loadMyFamily() {
 
 function familyPersonRow(p, extraHtml = "") {
   const tag = FAMILY_TYPE_LABEL[p.user_type] ? `<span class="family-type-tag">${FAMILY_TYPE_LABEL[p.user_type]}</span>` : "";
-  return `<div class="user-list-row"><span>${escapeHtml(p.name)}${tag}</span>${extraHtml}</div>`;
+  const headTag = p.is_head ? `<span class="family-type-tag">대표</span>` : "";
+  return `<div class="user-list-row"><span>${escapeHtml(p.name)}${headTag}${tag}</span>${extraHtml}</div>`;
 }
+
+// 연장자가 위로(생년월일 없는 사람은 아래, 같으면 이름순) - 서버도 같은 순서로 주지만 대표자를 섞어 다시 정렬한다.
+function sortFamilyByAge(list) {
+  return list.slice().sort((a, b) => {
+    if (!a.birth_date !== !b.birth_date) return a.birth_date ? -1 : 1;
+    if (a.birth_date !== b.birth_date) return a.birth_date < b.birth_date ? -1 : 1;
+    return (a.name || "").localeCompare(b.name || "", "ko");
+  });
+}
+
+const FAMILY_NOTE = `<p class="family-note">등록된 가족은 같은 잔액을 공유하여 사용합니다.<br>처음으로 가족을 등록한 대표자만 추가로 다른 가족을 초대할 수 있습니다.</p>`;
 
 function renderFamilyBox() {
   const box = document.getElementById("user-family-box");
@@ -712,19 +724,15 @@ function renderFamilyBox() {
       ? `<span id="display-user-name">${escapeHtml(me.name || "")}</span>님의 잔액`
       : `<span id="display-user-name">${escapeHtml(st.head ? st.head.name : "")}</span>님 가족 잔액`;
   }
-  let html = "";
+  let html = FAMILY_NOTE;
   if (st.role === "member") {
-    html += `<div class="user-list-row"><span>대표자</span><span class="user-list-value">${escapeHtml(st.head.name)}</span></div>`;
-    html += `<p class="family-note">${escapeHtml(st.head.name)}님의 잔액을 가족이 함께 써요. 가족 추가·빼기는 대표자가 할 수 있어요.</p>`;
-    st.members.filter(m => m.id !== me.id).forEach(m => { html += familyPersonRow(m); });
+    const others = [Object.assign({}, st.head, { is_head: true })].concat(st.members.filter(m => m.id !== me.id));
+    sortFamilyByAge(others).forEach(m => { html += familyPersonRow(m); });
   } else {
     if (st.role === "head") {
-      html += `<p class="family-note">내 잔액을 아래 가족이 함께 써요. 가족이 키오스크에서 결제하면 내 잔액에서 빠져요.</p>`;
-      st.members.forEach(m => {
-        html += familyPersonRow(m, `<button type="button" class="family-row-action" onclick="removeFamilyMember(${m.id}, '${escapeHtml(m.name).replace(/'/g, "")}')">빼기</button>`);
+      sortFamilyByAge(st.members).forEach(m => {
+        html += familyPersonRow(m, `<button type="button" class="family-row-remove" aria-label="${escapeHtml(m.name)}님 빼기" title="빼기" onclick="removeFamilyMember(${m.id}, '${escapeHtml(m.name).replace(/'/g, "")}')">−</button>`);
       });
-    } else {
-      html += `<p class="family-note">가족을 초대하면 내 잔액을 가족이 함께 쓸 수 있어요.</p>`;
     }
     (st.pending_invites || []).forEach(inv => {
       const waiting = inv.status === "PENDING_CODE"

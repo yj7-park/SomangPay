@@ -65,7 +65,9 @@ def lock_wallet(db: Session, user: models.User) -> models.User:
 
 
 def members_of(db: Session, head_id: int) -> List[models.User]:
-    return db.query(models.User).filter(models.User.family_head_id == head_id).order_by(models.User.name).all()
+    # 연장자가 위로(2026-12-07 사용자 요청) - 생년월일 없는 사람은 맨 아래, 같으면 이름순
+    return db.query(models.User).filter(models.User.family_head_id == head_id).order_by(
+        models.User.birth_date.is_(None), models.User.birth_date, models.User.name).all()
 
 
 def family_user_ids(db: Session, user: models.User) -> List[int]:
