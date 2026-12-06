@@ -318,8 +318,23 @@
   방식을 바꾸거나 권한을 회수하면 기존 세션이 바로 끊긴다(문자 발송/입금 감지 태블릿도 다시 로그인 필요).
   이 기능 전 형식(`:` 구분)의 옛 PIN 토큰은 관리자 앱 PIN 세션으로만 인정. 회원 앱 토큰은 관리자 API에 못 쓴다.
 - 키오스크 QR·NFC 방식: 인증 창이 떠 있는 동안 카메라를 잠깐 켜고(꺼져 있었으면), 읽힌 QR/NFC는
-  `triggerKioskPayment` 맨 위에서 결제 대신 `verifyKioskAdminCard`로 간다. 회원 앱 QR 화면을 그대로 비추면 되므로
-  관리자 QR 스크린샷이 새면 그걸로 설정에 들어올 수 있다 - 그땐 회원 상세에서 QR "재발급".
+  `triggerKioskPayment` 맨 위에서 결제 대신 `verifyKioskAdminCard`로 간다. 회원 앱 QR 화면을 그대로 비추면 된다
+  (QR은 30초마다 바뀌고 한 번 쓰면 끝이라 스크린샷으로는 못 들어온다 - 아래 "결제 QR").
+
+## 결제 QR - 매번 바뀜 (2026-12-07, #dynamic-qr, `services/dynamic_qr.py`)
+
+- 고정 QR(회원마다 UUID, `nfc_cards.card_type='QR_CODE'`)은 도용 위험으로 **즉시 폐기**(사용자 결정) - 결제·키오스크 관리자
+  인증 모두 "예전 QR이에요"로 거절한다(행은 남아 있지만 안 씀). NFC 카드는 그대로 고정값.
+- 회원 앱이 로그인한 기기마다 `POST /api/users/me/qr-key`로 비밀키(`user_qr_keys`, 회원당 최대 3개)를 받아 localStorage
+  (`user_qr_key`)에 두고, 30초 칸(step = unix초//30)마다 HMAC-SHA256 → base32 앞 10자로 코드를 계산해
+  `SP1.<키 id>.<step>.<코드>`를 QR로 그린다(user.js `tickUserQr`, 오프라인에서도 계속 바뀜, 아래 남은 시간 막대).
+  휴대폰 시계는 서버 시각과의 차이(`user_qr_clock_offset`)로 보정, 서버는 지난 2칸~다음 1칸을 받는다.
+- 재사용 방지: 결제/키오스크 관리자 인증이 **성공할 때** 그 키의 `last_step`을 올리고 그 이하 칸은 거절(조건부 UPDATE,
+  결제 차감과 같은 트랜잭션). "추가 결제?" 확인(confirm_required)은 소비하지 않아 같은 QR로 이어서 확정된다. 결제 뒤 서버가
+  WS `qr` 신호 → 앱이 바로 다음 칸을 그린다. 관리자 앱 "NFC/QR 검색"은 `POST /api/admin/qr/resolve`(읽기만).
+- 키 폐기: 로그아웃(`DELETE /api/users/me/qr-key/{id}`), 비밀번호 변경, 관리자 회원 상세 "결제 QR → QR 초기화"
+  (`POST /api/admin/users/{id}/qr-reset`). 앱은 QR 화면을 열 때·복귀할 때 키가 살아 있는지 확인하고 없으면 새로 받는다.
+- 키오스크 쪽 코드는 그대로(읽은 문자열을 서버로 보낼 뿐). 회원 APK 웹뷰/PWA 모두 https라 `crypto.subtle` 사용 가능.
 - PIN 시도 제한(`register_pin_attempt`)은 **PIN에만** 건다. uvicorn에 `--proxy-headers`가 없어 모든 요청 IP가
   docker 게이트웨이로 같게 보이므로 IP별 제한이 사실상 전역이다 - 계정 로그인은 번호별 키(`admin-login:<phone>`).
 - 푸시 구독은 `push_subscriptions.audience`(user/admin)로 회원 앱/관리자 앱을 나눈다 - 같은 회원이 두 앱에서

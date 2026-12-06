@@ -602,6 +602,7 @@ async function unregisterUserPushOnServer(token) {
 }
 
 function userLogout() {
+  forgetQrKeyOnLogout(userToken);
   unregisterUserPushOnServer(userToken);
   _userPushLastSyncAt = 0; // 다시 로그인하면 60초 스로틀 없이 바로 재등록되게
   localStorage.removeItem("user_token");
@@ -651,6 +652,7 @@ function switchUserView(viewName) {
   const titleEl = document.getElementById("user-header-title");
   if (titleEl && USER_HEADER_TITLES[viewName]) titleEl.innerText = USER_HEADER_TITLES[viewName];
   if (viewName === "profile") refreshPushButtonUI();
+  if (viewName === "qr") loadUserQrCard(); // 열 때마다 키 확인 + 시계 맞춤 + 바로 그리기
 }
 
 function onLoginSuccess(user) {
@@ -839,31 +841,142 @@ async function removeFamilyMember(memberId, name) {
   renderFamilyBox();
 }
 
-// ============ 등록된 QR 카드(있으면) 표시 ============
-// card_uid 문자열 자체는 서버가 이미 알고 있는 값이라 클라이언트에서 QR 이미지로 그리기만
-// 하면 된다 - qrcode-generator.js(자체 호스팅, 외부 CDN 의존 없음)로 생성. 하단 탭바
-// "QR결제" 탭(#user-update)을 누르면 팝업 없이 바로 이 이미지를 보여주는 전용 페이지로
-// 전환된다(switchUserView('qr'), user.html의 #user-view-qr).
+// ============ 결제 QR - 매번 바뀜(2026-12-07, #dynamic-qr, backend services/dynamic_qr.py) ============
+// 고정 QR은 캡처/촬영으로 도용될 수 있어 폐기했다. 로그인한 기기마다 서버에서 비밀키를 한 번 받아 두고
+// (localStorage), 30초 칸(step)마다 HMAC-SHA256으로 코드를 계산해 QR을 그린다 - 은행 OTP와 같아 인터넷이
+// 끊겨도 계속 바뀐다. 휴대폰 시계 오차는 서버 시각과의 차이(offset)를 저장해 보정한다.
+// QR 내용 "SP1.<키 id>.<step>.<코드 10자>". 결제되면(WS "qr") 같은 칸은 다시 못 쓰므로 바로 다음 칸 코드로 넘어간다.
+const QR_KEY_STORE = "user_qr_key";
+const QR_CLOCK_STORE = "user_qr_clock_offset";
+const QR_STEP_MS = 30000;
+let _qrKey = null;            // { uid, id, secret }
+let _qrLastUsedStep = 0;      // 이 칸 이하는 이미 쓴 것
+let _qrShownStep = null;
+let _qrDrawing = false;
+let _qrOffline = false;
 let _userQrDataUrl = null;
 
-async function loadUserQrCard() {
-  try {
-    const res = await authFetch(`${API_BASE}/users/me/qr-card`);
-    if (!res.ok) { _userQrDataUrl = null; return; }
-    const data = await res.json();
-    if (!data.card_uid) { _userQrDataUrl = null; return; }
+function qrClockOffset() { return Number(localStorage.getItem(QR_CLOCK_STORE)) || 0; }
+function qrNow() { return Date.now() + qrClockOffset(); }
+function syncQrClock(serverTime, sentAt, receivedAt) {
+  if (!serverTime) return;
+  const offset = Math.round(serverTime - (sentAt + receivedAt) / 2);
+  localStorage.setItem(QR_CLOCK_STORE, String(offset));
+}
 
-    const qr = qrcode(0, "M");
-    qr.addData(data.card_uid);
-    qr.make();
-    _userQrDataUrl = drawUserQr(qr);
+function loadStoredQrKey() {
+  try {
+    const k = JSON.parse(localStorage.getItem(QR_KEY_STORE) || "null");
+    return k && loggedInUser && k.uid === loggedInUser.id ? k : null;
+  } catch (e) { return null; }
+}
+
+// 로그인 직후/앱 복귀/QR 화면 열 때/서버 신호 때 - 온라인이면 키가 살아 있는지 보고(없거나 폐기됐으면 새로 받음)
+// 시계도 맞춘다. 오프라인이면 저장된 키로 그대로 계산한다.
+async function loadUserQrCard() {
+  _qrKey = loadStoredQrKey();
+  try {
+    if (_qrKey) {
+      const t0 = Date.now();
+      const res = await authFetch(`${API_BASE}/users/me/qr-key/${_qrKey.id}`);
+      if (res.ok) {
+        const d = await res.json();
+        syncQrClock(d.server_time, t0, Date.now());
+        if (!d.valid) _qrKey = null;
+        else _qrLastUsedStep = Math.max(_qrLastUsedStep, d.last_step || 0);
+      }
+    }
+    if (!_qrKey) {
+      const t0 = Date.now();
+      const res = await authFetch(`${API_BASE}/users/me/qr-key`, { method: "POST" });
+      if (res.ok) {
+        const d = await res.json();
+        syncQrClock(d.server_time, t0, Date.now());
+        _qrKey = { uid: loggedInUser.id, id: d.key_id, secret: d.secret };
+        _qrLastUsedStep = d.last_step || 0;
+        localStorage.setItem(QR_KEY_STORE, JSON.stringify(_qrKey));
+      }
+    }
+    _qrOffline = false;
   } catch (err) {
-    console.error("QR 카드 조회 오류:", err);
+    _qrOffline = true; // 오프라인 - 저장된 키가 있으면 그걸로 계속 그린다
+  }
+  _qrShownStep = null;
+  await tickUserQr(true);
+}
+
+// 결제됐다는 신호(WS "qr") - 지금 보이는 칸은 다시 못 쓰니 바로 다음 칸으로. 관리자 "QR 초기화"도 같은 신호라 키도 다시 확인.
+function onQrUsedSignal() {
+  if (_qrShownStep != null) _qrLastUsedStep = Math.max(_qrLastUsedStep, _qrShownStep);
+  loadUserQrCard();
+}
+
+function forgetQrKeyOnLogout(token) {
+  const k = loadStoredQrKey();
+  if (k && token) {
+    fetch(`${API_BASE}/users/me/qr-key/${k.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+  }
+  localStorage.removeItem(QR_KEY_STORE);
+  _qrKey = null; _qrShownStep = null; _qrLastUsedStep = 0; _userQrDataUrl = null;
+}
+
+function base32(bytes) {
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0, value = 0, out = "";
+  for (const b of bytes) {
+    value = (value << 8) | b; bits += 8;
+    while (bits >= 5) { out += A[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += A[(value << (5 - bits)) & 31];
+  return out;
+}
+
+const _qrCryptoKeys = {};
+async function qrCode(key, step) {
+  let ck = _qrCryptoKeys[key.id];
+  if (!ck) {
+    const raw = new Uint8Array(key.secret.match(/../g).map(h => parseInt(h, 16)));
+    ck = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    _qrCryptoKeys[key.id] = ck;
+  }
+  const sig = await crypto.subtle.sign("HMAC", ck, new TextEncoder().encode(`${key.id}.${step}`));
+  return base32(new Uint8Array(sig)).slice(0, 10);
+}
+
+function qrDisplayStep() {
+  return Math.max(Math.floor(qrNow() / QR_STEP_MS), _qrLastUsedStep + 1);
+}
+
+// 0.5초마다: 칸이 바뀌었으면 새 QR, 남은 시간 막대 갱신. QR 화면이 안 보이면 아무것도 안 한다.
+async function tickUserQr(force = false) {
+  if (!force && (document.visibilityState === "hidden" || !document.getElementById("user-view-qr")?.classList.contains("active"))) return;
+  const step = qrDisplayStep();
+  if (_qrKey && (force || step !== _qrShownStep) && !_qrDrawing) {
+    _qrDrawing = true;
+    try {
+      const code = await qrCode(_qrKey, step);
+      const qr = qrcode(0, "M");
+      qr.addData(`SP1.${_qrKey.id}.${step}.${code}`);
+      qr.make();
+      _userQrDataUrl = drawUserQr(qr);
+      _qrShownStep = step;
+      renderUserQrView();
+    } catch (err) {
+      console.error("QR 생성 오류:", err);
+    } finally {
+      _qrDrawing = false;
+    }
+  } else if (!_qrKey && force) {
     _userQrDataUrl = null;
-  } finally {
     renderUserQrView();
   }
+  const bar = document.getElementById("user-qr-timer-fill");
+  if (bar && _qrShownStep != null) {
+    const left = Math.min(QR_STEP_MS, (_qrShownStep + 1) * QR_STEP_MS - qrNow());
+    bar.style.width = `${Math.max(0, left / QR_STEP_MS * 100)}%`;
+  }
 }
+setInterval(() => { if (userToken) tickUserQr(); }, 500);
 
 // 키오스크 전면 카메라가 잘 읽게 그린다(2026-10-27): 순백(#fff) 바탕은 휴대폰 화면 밝기에서
 // 하얗게 번져 칸 경계가 뭉개지므로 연회색 바탕 + 진한 무늬. 흰 여백(quiet zone) 4칸은 표준
@@ -910,6 +1023,8 @@ function renderUserQrView() {
   } else {
     img.style.display = "none";
     empty.style.display = "block";
+    const emptyMsg = document.getElementById("user-qr-empty-msg");
+    if (emptyMsg) emptyMsg.innerText = _qrOffline ? "QR을 처음 만들려면 인터넷 연결이 필요해요." : "QR을 불러오지 못했어요. 잠시 후 다시 열어 주세요.";
     if (head) head.style.display = "none";
     if (guide) guide.style.display = "none";
     if (balRow) balRow.style.display = "none";
@@ -1242,8 +1357,10 @@ const userRealtime = createRealtimeClient({
       loadUserStatsSummary();
     }
     if ((data.scopes || []).includes("family")) loadMyFamily();
+    if ((data.scopes || []).includes("qr")) onQrUsedSignal();
   },
   onResume: () => {
+    loadUserQrCard();
     refreshMyInfo();
     loadMyFamily();
     loadMyDeposits();

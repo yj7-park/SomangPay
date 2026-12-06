@@ -1571,7 +1571,22 @@ async function handleScannerConfirm() {
   }
 
   if (scannerMode === "SEARCH") {
-    const card = cards.find(c => c.card_uid === cardUid);
+    // 회원 앱 결제 QR(매번 바뀜)은 서버에서 회원을 찾는다
+    if (/^SP1\./i.test(cardUid)) {
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/qr/resolve`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ payload: cardUid }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { await showAlertModal(data.detail || "QR을 확인하지 못했어요."); return; }
+        closeScannerModal();
+        openMemberDetail(data.user_id);
+      } catch (err) {
+        await showAlertModal("서버 연결에 실패했습니다.");
+      }
+      return;
+    }
+    const card = cards.find(c => c.card_uid === cardUid && c.card_type !== "QR_CODE");
     if (!card) {
       await showAlertModal("등록되지 않은 카드입니다.");
       return;
@@ -2293,7 +2308,7 @@ async function deleteDetailUser() {
 
 function renderDetailCardSlots() {
   renderCardSlot("NFC", "detail-card-nfc-slot", `${icon("card")} NFC 카드`);
-  renderQrCardSlot("detail-card-qr-slot", `${icon("camera")} QR 코드`);
+  renderQrCardSlot("detail-card-qr-slot", `${icon("camera")} 결제 QR`);
 }
 
 function renderCardSlot(cardType, containerId, label) {
@@ -2323,38 +2338,42 @@ function renderCardSlot(cardType, containerId, label) {
   }
 }
 
-// QR은 실물 스캔으로 등록하지 않는다 - 회원가입 시 서버가 UUID를 자동 발급하므로, 여기서는
-// 현재 값을 보여주고 유출 등 문제가 생겼을 때만 "재발급"(새 UUID로 교체)할 수 있게 한다.
-function renderQrCardSlot(containerId, label) {
+// 결제 QR은 매번 바뀐다(2026-12-07, backend services/dynamic_qr.py) - 회원 앱이 기기마다 받은 키로 30초마다
+// 새 코드를 만든다. 여기선 쓰는 기기 수/마지막 사용만 보여주고, 휴대폰 분실 등엔 "QR 초기화"(모든 기기 키 폐기).
+async function renderQrCardSlot(containerId, label) {
   const container = document.getElementById(containerId);
   if (!container) return;
-  const card = cards.find(c => c.user_id === currentDetailUserId && c.card_type === "QR_CODE");
-
+  const userId = currentDetailUserId;
+  let info = null;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/users/${userId}/qr-keys`);
+    if (res.ok) info = await res.json();
+  } catch (err) { /* 표시만 생략 */ }
+  if (userId !== currentDetailUserId) return;
+  const sub = !info ? "" : info.device_count
+    ? `기기 ${info.device_count}대${info.last_used_at ? ` · 마지막 사용 ${formatDateTimeKST(info.last_used_at)}` : ""}`
+    : `<span style="color: var(--text-muted);">아직 회원 앱에서 열지 않음</span>`;
   container.innerHTML = `
     <div class="card-slot">
       <div>
         <div class="card-slot-type">${label}</div>
-        <div class="card-slot-uid">${card ? card.card_uid : `<span style="color: var(--text-muted);">미발급</span>`}</div>
+        <div class="card-slot-uid" style="font-family: inherit;">${sub}</div>
       </div>
-      <button class="btn-action btn-primary" style="width:auto; padding:0.4rem 0.9rem; font-size:0.82rem;" onclick="reissueQrCard(currentDetailUserId)">${card ? "재발급" : "발급하기"}</button>
+      ${info && info.device_count ? `<button class="btn-action btn-primary" style="width:auto; padding:0.4rem 0.9rem; font-size:0.82rem;" onclick="resetUserQr(${userId})">QR 초기화</button>` : ""}
     </div>
   `;
 }
 
-async function reissueQrCard(userId) {
-  if (!(await showConfirmModal("QR 코드를 새로 발급하시겠습니까? 기존 QR은 즉시 결제에 사용할 수 없게 됩니다."))) return;
+async function resetUserQr(userId) {
+  if (!(await showConfirmModal("이 회원의 결제 QR을 초기화할까요?\n지금 쓰는 모든 기기의 QR이 바로 막히고, 회원 앱을 다시 열면 새 QR이 만들어져요."))) return;
   try {
-    const res = await adminFetch(`${API_BASE}/admin/cards/qr-reissue/${userId}`, { method: "POST" });
-    if (res.ok) {
-      await loadAdminCards();
-      renderDetailCardSlots();
-      await showAlertModal("🎉 QR 코드가 발급되었습니다.");
-    } else {
-      const data = await res.json().catch(() => ({}));
-      await showAlertModal(`발급 실패: ${data.detail || "오류 발생"}`);
-    }
+    const res = await adminFetch(`${API_BASE}/admin/users/${userId}/qr-reset`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { await showAlertModal(`초기화 실패: ${data.detail || "오류 발생"}`); return; }
+    renderDetailCardSlots();
+    await showAlertModal(data.message || "초기화했어요.");
   } catch (err) {
-    console.error("reissueQrCard error:", err);
+    console.error("resetUserQr error:", err);
     await showAlertModal("서버 통신 중 에러가 발생했습니다.");
   }
 }

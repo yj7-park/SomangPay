@@ -97,6 +97,21 @@ class NFCCard(Base):
 
     owner = relationship("User", back_populates="cards")
 
+class UserQrKey(Base):
+    """매번 바뀌는 결제 QR(2026-12-07, services/dynamic_qr.py)의 기기별 비밀키. 회원 앱이 로그인한 기기에서
+    받아 두고 30초마다 이 키 + 시각으로 코드를 계산해 QR을 그린다(오프라인 가능). last_step은 마지막으로
+    결제/인증에 쓴 30초 칸 - 그 칸 이하는 다시 받지 않는다(재사용 방지)."""
+    __tablename__ = "user_qr_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    secret = Column(String(64), nullable=False)
+    last_step = Column(BigInteger, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+
 class Merchant(Base):
     __tablename__ = "merchants"
 

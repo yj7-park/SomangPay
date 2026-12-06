@@ -3,6 +3,7 @@ import datetime
 import hmac
 import json
 import os
+import time
 import uuid
 from typing import List, Optional
 from fastapi import FastAPI, Depends, HTTPException, status, Body, Header, Request, WebSocket, WebSocketDisconnect, Query, Response
@@ -22,7 +23,7 @@ from app.services.deposit_matcher import match_new_deposit, park_inactive_deposi
 from app.services.history import get_history_page, get_kiosk_payment_history_page
 from app.services.push import send_push_to_user, send_push_to_admins
 from app.services import sms_outbox, account_activation, deposit_reminder
-from app.services import member_age, admin_auth, card_lookup, sms_sender_watch, kiosk_watch, family
+from app.services import member_age, admin_auth, card_lookup, sms_sender_watch, kiosk_watch, family, dynamic_qr
 from app.ws_manager import manager, notify_admins, notify_admins_alert, notify_user, notify_kiosk, notify_all_kiosks, start_ws_bus
 
 app = FastAPI(
@@ -257,8 +258,38 @@ def change_my_password(
     """회원 본인이 로그인 후 비밀번호를 변경."""
     user.password_hash = security.hash_password(req.new_password)
     user.password_set = True
+    dynamic_qr.revoke_all(db, user.id, commit=False)  # 결제 QR 키도 새로(앱이 QR 화면을 열 때 다시 받음)
     db.commit()
     return {"success": True, "message": "비밀번호가 변경되었습니다."}
+
+
+# ================= 매번 바뀌는 결제 QR (services/dynamic_qr.py, 2026-12-07) =================
+
+def _server_time_ms() -> int:
+    return int(time.time() * 1000)
+
+
+@app.post("/api/users/me/qr-key")
+def issue_my_qr_key(db: Session = Depends(get_db), user: models.User = Depends(require_user_auth)):
+    """이 기기에서 쓸 결제 QR 비밀키. 앱은 이걸로 30초마다 코드를 계산한다(오프라인 가능)."""
+    key = dynamic_qr.issue_key(db, user)
+    return {"key_id": key.id, "secret": key.secret, "step_seconds": dynamic_qr.STEP_SECONDS,
+            "last_step": key.last_step, "server_time": _server_time_ms()}
+
+
+@app.get("/api/users/me/qr-key/{key_id}")
+def check_my_qr_key(key_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_user_auth)):
+    """QR 화면을 열 때(온라인이면) 키가 아직 살아 있는지 + 서버 시각(시계 보정) + 마지막 사용 칸."""
+    key = db.get(models.UserQrKey, key_id)
+    valid = bool(key and key.user_id == user.id and key.revoked_at is None)
+    return {"valid": valid, "last_step": key.last_step if valid else 0, "server_time": _server_time_ms()}
+
+
+@app.delete("/api/users/me/qr-key/{key_id}")
+def revoke_my_qr_key(key_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_user_auth)):
+    """로그아웃할 때 이 기기 키를 버린다."""
+    dynamic_qr.revoke_key(db, user.id, key_id)
+    return {"success": True}
 
 # ================= 앱 계정 활성화 (#activation) =================
 # 비밀번호를 아직 안 정한 회원의 첫 로그인: 문자 인증번호(1분) → 비밀번호 설정(재확인) → 활성.
@@ -1168,6 +1199,43 @@ async def reissue_qr_card(
 
 # ================= PRODUCTS (MENU) APIs =================
 
+
+# 매번 바뀌는 결제 QR(services/dynamic_qr.py) - 관리자 쪽
+class AdminQrResolveRequest(schemas.BaseModel):
+    payload: str
+
+
+@app.get("/api/admin/users/{user_id}/qr-keys")
+def admin_user_qr_keys(user_id: int, db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    """회원 상세 "결제 QR" 칸 - QR을 쓰는 기기 수와 마지막 사용 시각."""
+    keys = db.query(models.UserQrKey).filter(
+        models.UserQrKey.user_id == user_id, models.UserQrKey.revoked_at.is_(None)).all()
+    used = [k.last_used_at for k in keys if k.last_used_at]
+    return {"device_count": len(keys),
+            "last_used_at": max(used).isoformat() + "Z" if used else None}
+
+
+@app.post("/api/admin/users/{user_id}/qr-reset")
+async def admin_reset_user_qr(user_id: int, db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    """QR 초기화 - 그 회원의 모든 기기 키를 폐기한다(휴대폰 분실 등). 회원 앱은 다음에 QR 화면을 열 때 새 키를 받는다."""
+    user = db.get(models.User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="존재하지 않는 회원입니다.")
+    n = dynamic_qr.revoke_all(db, user_id)
+    await notify_user(user_id, ["qr"])
+    return {"success": True, "revoked": n, "message": f"{user.name}님의 결제 QR을 초기화했어요."}
+
+
+@app.post("/api/admin/qr/resolve")
+def admin_resolve_qr(req: AdminQrResolveRequest, db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    """관리자 앱 "NFC/QR 검색" - 회원 앱 QR로 회원을 찾는다(읽기만, 소비 안 함)."""
+    try:
+        key, _step = dynamic_qr.resolve(db, req.payload)
+    except dynamic_qr.QrError as e:
+        raise HTTPException(status_code=400, detail=e.message)
+    user = db.get(models.User, key.user_id)
+    return {"user_id": key.user_id, "name": user.name if user else None}
+
 @app.get("/api/products", response_model=List[schemas.ProductResponse])
 def get_products(device_uuid: Optional[str] = None, db: Session = Depends(get_db)):
     """전체 메뉴 카탈로그. device_uuid를 주면 그 키오스크에 배정된 메뉴만 반환하고,
@@ -1274,9 +1342,27 @@ def verify_admin_auth(req: AdminAuthVerifyRequest, request: Request, db: Session
     if req.card_uid:
         if surface != "kiosk" or mode != "account":
             raise HTTPException(status_code=400, detail="지금은 관리자 카드로 들어가도록 설정돼 있지 않아요.")
-        card = card_lookup.find_card_by_uid(db, req.card_uid)
-        user = db.get(models.User, card.user_id) if card else None
+        user = None
+        qr_key = qr_step = None
+        if dynamic_qr.is_dynamic(req.card_uid):
+            try:
+                qr_key, qr_step = dynamic_qr.resolve(db, req.card_uid)
+            except dynamic_qr.QrError as e:
+                raise HTTPException(status_code=401, detail=e.message)
+            user = db.get(models.User, qr_key.user_id)
+        else:
+            card = card_lookup.find_card_by_uid(db, req.card_uid)
+            if card and card.card_type == "QR_CODE":
+                raise HTTPException(status_code=401, detail="예전 QR이에요. 소망페이 앱을 새로 열어 바뀐 QR을 비춰 주세요.")
+            user = db.get(models.User, card.user_id) if card else None
         if user and user.is_admin and user.status == "ACTIVE":
+            if qr_key is not None:
+                try:
+                    dynamic_qr.consume(db, qr_key, qr_step)
+                    db.commit()
+                except dynamic_qr.QrError as e:
+                    db.rollback()
+                    raise HTTPException(status_code=401, detail=e.message)
             security.clear_pin_attempts(client_ip)
             token = admin_auth.create_token(user.id, "account", surface, kiosk)
             return {
@@ -1393,15 +1479,27 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
     # 문자열이 달라 "등록되지 않은 식별자"로 오판되는 문제가 있었다. QR 코드는 이 앱이 발급한
     # 값을 그대로 다시 인코딩/디코딩할 뿐이라 대소문자가 갈릴 일이 없어 안전하게 함께 적용 가능.
     # 7바이트 UID 카드를 키오스크 리더가 앞 4바이트만 보내는 경우도 여기서 맞춘다(services/card_lookup.py).
-    card = card_lookup.find_card_by_uid(db, req.card_uid)
+    # 회원 앱 QR은 매번 바뀌는 코드(services/dynamic_qr.py, 2026-12-07) - 고정 QR(QR_CODE 카드)은 더 안 받는다.
+    card = None
+    qr_key = qr_step = None
+    if dynamic_qr.is_dynamic(req.card_uid):
+        try:
+            qr_key, qr_step = dynamic_qr.resolve(db, req.card_uid)
+        except dynamic_qr.QrError as e:
+            raise HTTPException(status_code=400, detail=e.message)
+        payer_id = qr_key.user_id
+    else:
+        card = card_lookup.find_card_by_uid(db, req.card_uid)
+        if card and card.card_type == "QR_CODE":
+            raise HTTPException(status_code=400, detail="예전 QR이에요. 소망페이 앱을 새로 열어 바뀐 QR을 비춰 주세요.")
+        if not card:
+            raise HTTPException(
+                status_code=400,
+                detail=f"등록되지 않은 식별자입니다. (Code: {req.card_uid})"
+            )
+        payer_id = card.user_id
 
-    if not card:
-        raise HTTPException(
-            status_code=400,
-            detail=f"등록되지 않은 식별자입니다. (Code: {req.card_uid})"
-        )
-
-    user = db.query(models.User).filter(models.User.id == card.user_id).first()
+    user = db.query(models.User).filter(models.User.id == payer_id).first()
     if user and user.status == "INACTIVE":
         raise HTTPException(status_code=400, detail="아직 이용이 열리지 않은 회원입니다. 교회 사무실에 문의해 주세요.")
     if not user or user.status != "ACTIVE":
@@ -1473,7 +1571,7 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
     # 으로 락 획득 후의 최신 잔액을 다시 읽어와야 함(identity map의 오래된 값 방지).
     user = (
         db.query(models.User)
-        .filter(models.User.id == card.user_id)
+        .filter(models.User.id == payer_id)
         .populate_existing()
         .with_for_update()
         .first()
@@ -1519,7 +1617,7 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
         tx_failed = models.PaymentTransaction(
             user_id=user.id,
             wallet_user_id=wallet.id if wallet.id != user.id else None,
-            card_id=card.id,
+            card_id=card.id if card else None,
             merchant_id=merchant_id,
             product_details=", ".join(item_summaries),
             amount=total_amount,
@@ -1538,7 +1636,7 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
     tx_success = models.PaymentTransaction(
         user_id=user.id,
         wallet_user_id=wallet.id if wallet.id != user.id else None,
-        card_id=card.id,
+        card_id=card.id if card else None,
         merchant_id=merchant_id,
         kiosk_device_id=kiosk_dev.id if kiosk_dev else None,
         product_details=", ".join(item_summaries),
@@ -1547,6 +1645,13 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
         status="SUCCESS"
     )
     db.add(tx_success)
+    if qr_key is not None:
+        # 같은 QR 칸은 한 번만(동시에 두 키오스크에 비춰도) - 실패하면 차감까지 통째로 되돌린다.
+        try:
+            dynamic_qr.consume(db, qr_key, qr_step)
+        except dynamic_qr.QrError as e:
+            db.rollback()
+            raise HTTPException(status_code=400, detail=e.message)
     db.commit()
     db.refresh(tx_success)
 
@@ -1579,7 +1684,7 @@ async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends
 
     # 결제로 잔액이 바뀌었으므로 관리자 대시보드와 결제한 회원 본인 화면을 갱신
     await notify_admins(["users", "stats"])
-    await notify_user(user.id, ["me"])
+    await notify_user(user.id, ["me", "qr"])  # qr: 회원 앱이 바로 다음 QR로 넘어간다
     if wallet.id != user.id:
         await notify_user(wallet.id, ["me"])
     # 관리자에게는 "결제 발생", 결제한 회원 본인에게는 결제 확인 푸시를 같은 스레드에서 순차 발송

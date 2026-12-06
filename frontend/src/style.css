@@ -2265,6 +2265,12 @@ body[data-theme="dark"] .pending-action-banner {
   color: var(--text-main);
   text-align: center;
 }
+/* 결제 QR 남은 시간 막대(30초마다 새 QR, 2026-12-07 #dynamic-qr) - QR 폭에 맞춰 가운데 */
+.user-qr-timer {
+  width: 70%; max-width: 20rem; height: 4px; margin: 0 auto 0.6rem;
+  border-radius: 2px; background: rgba(255, 255, 255, 0.18); overflow: hidden;
+}
+.user-qr-timer span { display: block; height: 100%; width: 100%; background: #fff; border-radius: 2px; transition: width 0.5s linear; }
 .user-qr-balance {
   justify-content: space-between;
   align-items: baseline;
@@ -2307,6 +2313,7 @@ body[data-theme="dark"] .pending-action-banner {
   }
   .user-qr-card-head { grid-column: 2; grid-row: 2; text-align: left; }
   .user-qr-guide { grid-column: 2; grid-row: 3; text-align: left; }
+  .user-qr-timer { width: 100%; margin-left: 0; }
   .user-qr-balance { grid-column: 2; grid-row: 4; }
   #user-qr-page-empty { grid-column: 1 / -1; grid-row: 1 / -1; }
 }
