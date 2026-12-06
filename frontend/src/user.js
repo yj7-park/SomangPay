@@ -831,7 +831,7 @@ async function cancelFamilyInvite(inviteId) {
 }
 
 async function removeFamilyMember(memberId, name) {
-  if (!(await showConfirmModal(`${name}님을 가족에서 뺄까요?\n남은 잔액은 그대로 내 잔액이에요.`))) return;
+  if (!(await showConfirmModal(`${name}님을 가족에서 삭제할까요?`))) return;
   const res = await authFetch(`${API_BASE}/family/members/${memberId}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { await showAlertModal(typeof data.detail === "string" ? data.detail : "처리하지 못했어요."); return; }
