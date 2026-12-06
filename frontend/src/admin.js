@@ -2104,7 +2104,7 @@ async function renderDetailFamily() {
     f.members.forEach(m => {
       html += `<div class="admin-family-row"><span class="admin-family-name" onclick="openMemberDetail(${m.id})">${escapeHtml(m.name)}${tag(m)}${m.status !== "ACTIVE" ? '<span class="admin-family-role">비활성</span>' : ''}</span>
         <button type="button" class="family-row-action" onclick="adminFamilyMakeHead(${m.id})">대표로</button>
-        <button type="button" class="family-row-action family-row-muted" onclick="adminFamilyUnlink(${m.id})">빼기</button></div>`;
+        <button type="button" class="family-row-remove" onclick="adminFamilyUnlink(${m.id})">삭제</button></div>`;
     });
   }
   (f.pending_invites || []).forEach(inv => {
@@ -2131,7 +2131,7 @@ async function adminFamilyPost(url, method = "POST", body = null) {
 
 async function adminFamilyUnlink(memberId) {
   const m = users.find(u => u.id === memberId);
-  if (!(await showConfirmModal(`${m ? m.name : "이 회원"}님을 가족에서 뺄까요?\n잔액은 대표자에게 그대로 남아요.`))) return;
+  if (!(await showConfirmModal(`${m ? m.name : "이 회원"}님을 가족에서 삭제할까요?`))) return;
   await adminFamilyPost(`${API_BASE}/admin/family/members/${memberId}`, "DELETE");
 }
 

@@ -350,7 +350,7 @@ button,
 .btn-action,
 .btn-primary,
 .btn-senior {
-  background: var(--accent-cyan);
+  background: var(--btn-accent, var(--accent-cyan));
   background-image: none;
   border-radius: var(--radius-sm);
   font-weight: 600;
@@ -403,7 +403,7 @@ button:not(:disabled):not([aria-disabled="true"]):active,
 }
 
 .btn-primary {
-  background: var(--accent-cyan);
+  background: var(--btn-accent, var(--accent-cyan));
   background-image: none;
 }
 
@@ -1005,3 +1005,11 @@ html.pwa-inset-fallback body.page-user .ig-login-wrapper {
   color: var(--text-main);
   font-weight: 500;
 }
+
+/* 버튼 색 통일(2026-12-07 사용자 요청) - 회원/관리자 앱의 푸른 계통 버튼(기본 버튼·.btn-primary·필터 칩·세그먼트 선택)은
+   홈 잔액 카드와 같은 진한 남색. 키오스크는 그대로(--btn-accent 미정의 → --accent-cyan). 링크/포커스/토글 등 버튼 아닌 액센트는 그대로. */
+body.page-user, body.page-admin { --btn-accent: var(--user-card-bg, #2d326e); }
+body.page-user .filter-chip.active, body.page-admin .filter-chip.active {
+  background: var(--btn-accent); border-color: var(--btn-accent); color: #fff;
+}
+body.page-admin .seg-control button.is-on { background: var(--btn-accent); color: #fff; }

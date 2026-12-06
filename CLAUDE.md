@@ -258,6 +258,9 @@
 - 회원 앱 라이트 모드 본문 글자는 `#262626`(거의 검정) 대신 회색 섞인 차콜 `#383a45`
   (사용자 피드백 "너무 검은색"). `<body class="page-user">` 스코프로 `--text-main`만 덮어써서
   관리자/키오스크는 그대로(instagram-theme.css의 `body.page-user` 블록).
+- **버튼은 남색으로 통일(2026-12-07)**: 회원/관리자 앱은 `body.page-user/page-admin`에 `--btn-accent`(= `--user-card-bg` #2d326e)를
+  두고 instagram-theme.css 기본 버튼·`.btn-primary`·필터 칩·세그먼트 선택이 그걸 쓴다(키오스크는 변수 없음 → 그대로). 링크·토글·
+  아이콘 같은 버튼 아닌 액센트는 그대로 연보라. 새 버튼도 `var(--btn-accent, var(--accent-cyan))`.
 - UI 액센트 연보라(`--accent-cyan`)를 남색으로 바꿀지는 아직 결정 전(회원 앱만 먼저 → 관리자
   → 키오스크는 보류 쪽으로 검토안 제시). 이번 홈 변경은 회원 앱 전용 클래스와 새 토큰
   (`--user-pending-bg`/`--user-pending-ink`, instagram-theme.css `:root`)만 써서 다른 화면에

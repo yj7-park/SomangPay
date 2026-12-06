@@ -73,7 +73,7 @@
       }
       #version-check-banner.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
       #version-check-banner button {
-        background: #6781c0; color: #fff; border: none; border-radius: 9999px;
+        background: #2d326e; color: #fff; border: none; border-radius: 9999px;
         padding: 0.35rem 0.85rem; font-size: 0.8rem; font-weight: 700; cursor: pointer;
       }
       @media screen and (min-width: 900px) {
