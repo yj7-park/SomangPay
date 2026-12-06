@@ -4340,15 +4340,15 @@ body.page-user .family-row-action.family-row-muted {
 }
 body.page-user .family-row-action + .family-row-action,
 body.page-user .user-list-value + .family-row-action { margin-left: 0.4rem; }
-/* 대표자의 구성원 빼기 - 관리자 키오스크 삭제 버튼과 같은 에러 톤(옅은 빨강 바탕 + 진한 빨강 −, 28px 사각) */
+/* 대표자의 구성원 빼기 - 관리자 키오스크 삭제 버튼과 같은 에러 톤(옅은 빨강 바탕 + 진한 빨강 "삭제", 번호 입력/취소와 같은 크기) */
 .family-row-remove {
   margin-left: auto; flex: none;
-  width: 28px; height: 28px; min-height: 28px !important; padding: 0 !important;
+  height: 30px; min-height: 30px !important; padding: 0 0.85rem !important;
   display: inline-flex; align-items: center; justify-content: center;
   border: 0; border-radius: var(--radius-sm);
   background: var(--accent-danger-glow, rgba(239, 68, 68, 0.15)) !important;
   color: var(--icon-danger, #b91c1c);
-  font: inherit; font-size: 1.1rem; font-weight: 700; line-height: 1;
+  font: inherit; font-size: 0.8rem; font-weight: 700; line-height: 1; white-space: nowrap;
   cursor: pointer;
 }
 .family-row-muted { color: var(--text-muted); }

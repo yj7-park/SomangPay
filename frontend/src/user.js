@@ -731,7 +731,7 @@ function renderFamilyBox() {
   } else {
     if (st.role === "head") {
       sortFamilyByAge(st.members).forEach(m => {
-        html += familyPersonRow(m, `<button type="button" class="family-row-remove" aria-label="${escapeHtml(m.name)}님 빼기" title="빼기" onclick="removeFamilyMember(${m.id}, '${escapeHtml(m.name).replace(/'/g, "")}')">−</button>`);
+        html += familyPersonRow(m, `<button type="button" class="family-row-remove" aria-label="${escapeHtml(m.name)}님 빼기" onclick="removeFamilyMember(${m.id}, '${escapeHtml(m.name).replace(/'/g, "")}')">삭제</button>`);
       });
     }
     (st.pending_invites || []).forEach(inv => {
