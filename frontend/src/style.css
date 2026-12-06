@@ -4327,14 +4327,15 @@ body[data-theme="light"] .section-title {
   cursor: pointer;
 }
 .family-row-action + .family-row-action { margin-left: 0.3rem; }
-/* 대표자의 구성원 빼기 - 터셔리(글자만) 빨간 − (2026-12-07 사용자 요청) */
+/* 대표자의 구성원 빼기 - 관리자 키오스크 삭제 버튼과 같은 경고 톤(옅은 빨강 바탕 + 진한 빨강 −, 32px 사각) */
 .family-row-remove {
-  margin-left: auto;
-  min-width: 2.4rem; min-height: 2.4rem !important;
-  padding: 0 !important;
-  border: 0; background: none;
-  font: inherit; font-size: 1.5rem; font-weight: 700; line-height: 1;
-  color: #dc2626;
+  margin-left: auto; flex: none;
+  width: 32px; height: 32px; min-height: 32px !important; padding: 0 !important;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: var(--radius-sm);
+  background: var(--accent-danger-glow, rgba(239, 68, 68, 0.15)) !important;
+  color: var(--icon-danger, #b91c1c);
+  font: inherit; font-size: 1.25rem; font-weight: 700; line-height: 1;
   cursor: pointer;
 }
 .family-row-muted { color: var(--text-muted); }
