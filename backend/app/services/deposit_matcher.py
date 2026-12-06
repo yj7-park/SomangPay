@@ -25,9 +25,26 @@ def name_matches(member_name: str, depositor_name: str) -> bool:
     return m == d or (len(m) == len(d) + 1 and m.startswith(d) and bool(_SUFFIX.fullmatch(m[-1])))
 
 
+def pick_owner(candidates, depositor_name: str):
+    """이름 규칙에 맞는 후보(각각 .name/.status가 있는 객체) 중 입금 주인을 고른다(2026-12-06 사용자 결정).
+
+    충전 대상은 활성 회원뿐이라 **활성 회원끼리만** 본다 - 이름이 그대로 같은 활성 회원이 한 명이면 그 회원,
+    아니면 이름 규칙(꼬리 A~Z 포함)에 맞는 활성 회원이 한 명일 때 그 회원, 여럿이면 None(관리자가 지정).
+    비활성 이지원B가 있어도 활성 이지원 한 명이면 이지원에게 붙는다.
+    활성 후보가 아예 없을 때만 예전 규칙(상태 무관 딱 한 명)으로 비활성(→ INACTIVE로 둠)/정지(→ ERROR) 회원을 돌려준다."""
+    d = (depositor_name or "").strip()
+    hits = [u for u in candidates if name_matches(u.name, d)]
+    active = [u for u in hits if u.status == "ACTIVE"]
+    if active:
+        exact = [u for u in active if u.name.strip() == d]
+        if len(exact) == 1:
+            return exact[0]
+        return active[0] if len(active) == 1 else None
+    return hits[0] if len(hits) == 1 else None
+
+
 def find_depositor_match(db: Session, depositor_name: str) -> Optional["models.User"]:
-    """이름 규칙(name_matches)에 맞는 회원이 상태와 상관없이 딱 한 명이면 그 회원, 아니면 None.
-    홍길동과 홍길동B가 둘 다 있으면 누구 입금인지 모르니 매칭하지 않는다(관리자가 직접 지정)."""
+    """입금자명으로 입금 주인 회원을 찾는다(pick_owner 규칙). 못 정하면 None."""
     d = (depositor_name or "").strip()
     if not d:
         return None
@@ -36,8 +53,7 @@ def find_depositor_match(db: Session, depositor_name: str) -> Optional["models.U
     rows = db.query(models.User).filter(
         or_(models.User.name == d, models.User.name.like(like, escape="!"))
     ).all()
-    hits = [u for u in rows if name_matches(u.name, d)]
-    return hits[0] if len(hits) == 1 else None
+    return pick_owner(rows, d)
 
 
 def match_new_deposit(db: Session, txn: "models.BankTransaction") -> None:
@@ -59,6 +75,21 @@ def match_new_deposit(db: Session, txn: "models.BankTransaction") -> None:
         txn.status = "ERROR"
         if user:
             txn.resolution_memo = f"정지 회원({user.name}) 입금 - 확인 필요"
+        else:
+            txn.resolution_memo = no_match_memo(db, txn.depositor_name)
+
+
+def no_match_memo(db: Session, depositor_name: str) -> str:
+    """자동 매칭 못 한 이유 - 충전함 상세에서 왜 오류인지 바로 보이게(2026-12-06)."""
+    d = (depositor_name or "").strip()
+    like = d.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "_"
+    rows = db.query(models.User).filter(
+        or_(models.User.name == d, models.User.name.like(like, escape="!"))
+    ).all() if d else []
+    active = [u.name for u in rows if name_matches(u.name, d) and u.status == "ACTIVE"]
+    if len(active) > 1:
+        return f"동명이인 {len(active)}명 ({', '.join(sorted(active))}) - 회원을 골라 주세요"
+    return "이름이 같은 회원 없음 - 회원을 골라 주세요"
 
 
 def park_inactive_deposits(db: Session, user: Optional["models.User"] = None) -> int:
@@ -74,13 +105,13 @@ def park_inactive_deposits(db: Session, user: Optional["models.User"] = None) ->
     if not inactive:
         return 0
     by_id = {u.id: u for u in inactive}
-    # 매칭 안 된 입금은 이름 규칙으로 찾되, 후보는 상태와 상관없이 전체 회원에서 센다 - 활성
-    # 홍길동과 비활성 홍길동B가 같이 있으면 누구 입금인지 모르니 건드리지 않는다.
-    all_users = db.query(models.User.id, models.User.name).all()
+    # 매칭 안 된 입금은 pick_owner 규칙으로 찾는다 - 이름이 맞는 활성 회원이 있으면 그 입금은 비활성
+    # 회원 것으로 보지 않는다(활성 회원 기준 매칭, 2026-12-06).
+    all_users = db.query(models.User.id, models.User.name, models.User.status).all()
 
     def unique_owner(depositor_name: str) -> Optional["models.User"]:
-        hits = [uid for uid, name in all_users if name_matches(name, depositor_name)]
-        return by_id.get(hits[0]) if len(hits) == 1 else None
+        owner = pick_owner(all_users, depositor_name)
+        return by_id.get(owner.id) if owner is not None else None
 
     moved = 0
     txns = db.query(models.BankTransaction).filter(models.BankTransaction.status.in_(["PENDING", "ERROR"])).all()

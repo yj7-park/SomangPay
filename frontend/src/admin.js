@@ -2928,13 +2928,16 @@ function depositNameMatchQuality(name, query) {
   return null;
 }
 
-// 입금자명과 이름 규칙이 맞는(이름 그대로 또는 꼬리 A~Z) 회원이 전체에서 딱 한 명이고 그 회원이
-// 활성일 때만 그 회원을 돌려준다 - 두 명 이상이면 누구 입금인지 모르니 자동 선택하지 않는다.
-// 정지/비활성 회원은 충전할 수 없어서(서버가 거부, #inactive) 자동 선택 대상이 아니다.
+// 입금자명으로 자동 선택할 회원 - 활성 회원만 본다. 정지/비활성 회원은 충전할 수 없어서(서버가 거부,
+// #inactive) 자동 선택 대상이 아니다. 여럿이면 누구 입금인지 모르니 고르지 않는다.
 function bestDepositCandidate() {
   const query = (document.getElementById("dd-user-search").value || "").trim();
-  const hits = users.filter(u => depositNameMatchQuality(u.name, query) === "exact");
-  return hits.length === 1 && hits[0].status === "ACTIVE" ? hits[0] : null;
+  // 활성 회원끼리만 본다(backend deposit_matcher.pick_owner와 같은 규칙, 2026-12-06) - 이름이 그대로 같은
+  // 활성 회원이 한 명이면 그 회원, 아니면 꼬리(A~Z)까지 맞는 활성 회원이 한 명일 때.
+  const hits = users.filter(u => u.status === "ACTIVE" && depositNameMatchQuality(u.name, query) === "exact");
+  const same = hits.filter(u => (u.name || "").trim() === query);
+  if (same.length === 1) return same[0];
+  return hits.length === 1 ? hits[0] : null;
 }
 
 function renderDepositUserOptions() {
