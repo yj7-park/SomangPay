@@ -1564,6 +1564,14 @@ async def claim_bank_transaction(
 
 # ================= 관리자 - 계좌 입금 (충전함) =================
 
+# 입금 감지는 문자(SMS_…)만 쓴다(2026-12-06 사용자 결정): 감지 기기가 같은 입금을 문자와 은행 앱 알림(PUSH_…)
+# 두 경로로 거의 동시에 받는데, 기기 안 중복 검사(DepositAutoDetector.isDuplicate)는 두 경로가 동시에 돌면
+# 둘 다 통과해서 같은 입금이 두 건 등록됐고 회원이 둘 다 충전해 두 번 충전됐다. 앱 알림 경로 등록은 서버가 거절한다
+# (기기 로그엔 "등록 실패 (HTTP 409)"로 남는다). 관리자 직접 입력·시뮬레이션(SIM_)은 그대로.
+def _is_push_detected(external_txn_id: str) -> bool:
+    return (external_txn_id or "").upper().startswith("PUSH")
+
+
 @app.post("/api/admin/bank-transactions", response_model=schemas.BankTransactionResponse)
 async def admin_add_bank_transaction(
     req: schemas.BankTransactionCreate,
@@ -1574,6 +1582,9 @@ async def admin_add_bank_transaction(
     입금 건을 등록한다. 등록 즉시 입금자명으로 등록 회원과 자동 매칭을 시도한다."""
     if db.query(models.BankTransaction).filter(models.BankTransaction.external_txn_id == req.external_txn_id).first():
         raise HTTPException(status_code=400, detail="이미 등록된 거래번호입니다.")
+
+    if _is_push_detected(req.external_txn_id):
+        raise HTTPException(status_code=409, detail="앱 알림으로 감지한 입금은 등록하지 않아요(문자 감지만 사용).")
 
     txn = models.BankTransaction(
         external_txn_id=req.external_txn_id,
