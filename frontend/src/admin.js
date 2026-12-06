@@ -996,6 +996,7 @@ function updateAdminHeader(viewName) {
       `<button type="button" class="admin-page-title-action" onclick="${a.onclick}" title="${a.label}" aria-label="${a.label}"><span data-icon="${a.icon}"></span></button>`
     ).join("");
     hydrateIconPlaceholders(actionsEl);
+    if (window.mountTextScaleButton) mountTextScaleButton(); // 글자 크기 버튼은 늘 맨 오른쪽(src/text-size.js)
   }
 }
 

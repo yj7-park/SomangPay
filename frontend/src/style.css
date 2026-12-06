@@ -139,6 +139,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* 글자 크기(src/text-size.js) - 회원/관리자 앱 설정에서 고른 배율. 안 고르면 1이라 기존과 같다. */
+html {
+  font-size: calc(100% * var(--text-scale, 1));
+}
+
 html, body {
   width: 100%;
   max-width: 100vw;
@@ -3690,7 +3695,7 @@ body[data-theme="light"] .section-title {
      22px 고정값은 1920px 폭 태블릿 기준으로 잡은 값이라 1280px처럼 더 좁은 가로 태블릿에서는
      글자가 상대적으로 너무 커서 잘리거나 줄바꿈이 생긴다 - 폭에 비례해 17~22px 사이로 스케일. */
   html {
-    font-size: clamp(17px, 1.15vw, 22px);
+    font-size: calc(clamp(17px, 1.15vw, 22px) * var(--text-scale, 1));
   }
 
   .kiosk-body {
@@ -4367,3 +4372,11 @@ body[data-theme="light"] .section-title {
   background: var(--admin-pending-bg, #c2410c);
   cursor: pointer;
 }
+
+/* 글자 크기(src/text-size.js) - 앱바 오른쪽 끝 버튼 + 고르기 창(3칸씩 두 줄) */
+.text-scale-btn svg { width: 1.35rem; height: 1.35rem; }
+.text-scale-seg {
+  display: grid !important; grid-template-columns: repeat(3, 1fr); gap: 2px;
+  border-radius: 1.1rem; width: 100%;
+}
+.text-scale-seg button { min-width: 0; padding-left: 0; padding-right: 0; }
