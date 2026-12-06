@@ -12,6 +12,11 @@
 //       생략하면 열린 모달이 없는 상태만을 안전 상태로 본다. 함수를 주면 그 결과와 모달-닫힘
 //       조건을 함께(AND) 만족해야 새로고침한다 (예: 키오스크는 장바구니가 비어있고 결제 중이
 //       아닐 때만 - kiosk.js의 window.isKioskIdleForReload 참고).
+//
+// 다시 켜거나 다시 활성화할 때(2026-12-07 사용자 요청): 앱/탭이 백그라운드에서 돌아오면(visibilitychange,
+// bfcache pageshow) 바로 확인해서, 바뀌었으면 배너 없이 조용히 새로고침한다(열린 모달이 있으면 - 인증번호
+// 입력 중 문자 앱에 다녀온 경우 등 - 건드리지 않고 배너만). 배너는 화면을 보고 있는 동안 주기 확인에서
+// 업데이트가 잡힌 경우에만 뜨고, 그 상태로 나갔다 돌아오면 그때 자동 적용된다.
 (function () {
   const scriptEl = document.currentScript;
   const mode = (scriptEl && scriptEl.dataset.mode) || "prompt";
@@ -20,9 +25,12 @@
   const idleCheckFnName = scriptEl && scriptEl.dataset.idleCheck;
   const CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5분마다 확인
   const RETRY_INTERVAL_MS = 5000; // auto 모드에서 지금 당장은 안전하지 않을 때 재시도 간격
+  const RESUME_MIN_GAP_MS = 15 * 1000; // 복귀 확인 최소 간격(빠르게 왔다 갔다 할 때 HEAD 남발 방지)
 
   let baseline = null; // 각 리소스의 Last-Modified/ETag 초기값 (감지에 쓸 "서명")
   let updateAvailable = false;
+  let lastResumeCheck = 0;
+  let checking = false;
 
   async function fetchSignature(url) {
     try {
@@ -96,11 +104,21 @@
     }, RETRY_INTERVAL_MS);
   }
 
+  async function detectChange() {
+    if (baseline === null || checking) return false;
+    checking = true;
+    try {
+      const current = await Promise.all(checkUrls.map(fetchSignature));
+      return current.some((sig, i) => sig && baseline[i] && sig !== baseline[i]);
+    } finally {
+      checking = false;
+    }
+  }
+
+  // 사용 중(화면이 보이는 동안) 주기 확인 - 바뀌었으면 prompt 모드는 배너.
   async function checkForUpdate() {
-    if (updateAvailable || baseline === null) return;
-    const current = await Promise.all(checkUrls.map(fetchSignature));
-    const changed = current.some((sig, i) => sig && baseline[i] && sig !== baseline[i]);
-    if (!changed) return;
+    if (updateAvailable || document.visibilityState === "hidden") return;
+    if (!(await detectChange())) return;
 
     updateAvailable = true;
     if (mode === "auto") {
@@ -110,9 +128,34 @@
     }
   }
 
+  // 다시 켜거나 다시 활성화했을 때 - 바뀌었으면 배너 없이 바로 적용.
+  async function checkOnResume() {
+    if (document.visibilityState === "hidden") return;
+    if (!updateAvailable) {
+      const now = Date.now();
+      if (now - lastResumeCheck < RESUME_MIN_GAP_MS) return;
+      lastResumeCheck = now;
+      if (!(await detectChange())) return;
+      updateAvailable = true;
+    }
+    if (mode === "auto") {
+      tryAutoReload();
+    } else if (noModalOpen()) {
+      window.location.reload();
+    } else {
+      showUpdateBanner(); // 모달 작업 중이면 끊지 않고 알리기만
+    }
+  }
+
   function init() {
     captureBaseline().then(() => {
       setInterval(checkForUpdate, CHECK_INTERVAL_MS);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkOnResume();
+    });
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) checkOnResume(); // 뒤로가기 캐시(bfcache)에서 되살아난 경우
     });
   }
 
