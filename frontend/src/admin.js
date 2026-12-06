@@ -706,6 +706,10 @@ async function routeNotificationDeepLink(category, entityId) {
     switchAdminView("settings");
   } else if (category === "kiosk") {
     switchAdminView("kiosk");
+  } else if (category === "family") {
+    switchAdminView("home");
+    await loadFamilyRequests();
+    openFamilyRequestsModal();
   }
 }
 
@@ -885,6 +889,7 @@ function initAdminDashboard() {
   loadStatsSummary();
   loadSmsDetectSettings();
   loadKiosks();
+  loadFamilyRequests();
   connectAdminWebSocket();
   setupActivityFeedInfiniteScroll();
   ensureAdminPushSubscriptionFresh();
@@ -908,7 +913,7 @@ const adminRealtime = createRealtimeClient({
     handleAdminRefreshEvent(data.scopes || []).catch(err => console.error("Refresh event error:", err));
   },
   onResume: () => {
-    handleAdminRefreshEvent(["users", "cards", "deposit_queue", "stats", "deposits"])
+    handleAdminRefreshEvent(["users", "cards", "deposit_queue", "stats", "deposits", "family"])
       .catch(err => console.error("Resume refresh error:", err));
     ensureAdminPushSubscriptionFresh();
   },
@@ -932,6 +937,10 @@ async function handleAdminRefreshEvent(scopes) {
   if (scopes.includes("users")) tasks.push(loadAdminUsers());
   if (scopes.includes("cards")) tasks.push(loadAdminCards());
   if (scopes.includes("deposit_queue")) tasks.push(loadBankTransactions());
+  if (scopes.includes("family")) {
+    tasks.push(loadFamilyRequests());
+    if (currentDetailUserId) renderDetailFamily();
+  }
   if (scopes.includes("sms") && document.getElementById("admin-view-settings")?.classList.contains("active")) {
     tasks.push(loadSmsOutbox());
   }
@@ -1750,10 +1759,11 @@ function renderMemberFeedCard(u) {
         ${isDiscountType(u.user_type) ? `<span class="badge-tag badge-senior" style="margin-left: 0.4rem;">${userTypeLabel(u.user_type)}</span>` : ''}
         ${u.status === 'INACTIVE' ? '<span class="badge-tag badge-inactive" style="margin-left: 0.4rem;">비활성</span>' : ''}
         ${u.is_admin ? '<span class="badge-tag badge-admin" style="margin-left: 0.4rem;">관리자</span>' : ''}
+        ${u.family_head_id ? '<span class="badge-tag badge-inactive" style="margin-left: 0.4rem;">가족</span>' : ''}
       </div>
-      <div class="member-card-sub">${u.phone ? formatPhoneDisplay(u.phone) : '연락처 없음'}</div>
+      <div class="member-card-sub">${u.phone ? formatPhoneDisplay(u.phone) : '연락처 없음'}${u.family_head_id ? ` · ${escapeHtml(u.family_head_name || "")}님 가족` : ''}</div>
     </div>
-    <div class="member-card-balance">${u.credit_balance.toLocaleString()}원</div>
+    <div class="member-card-balance">${u.family_head_id ? '<span style="font-size:0.75em;color:var(--text-muted);font-weight:500;">가족 </span>' : ''}${(u.family_head_id ? u.wallet_balance : u.credit_balance).toLocaleString()}원</div>
   `;
   return div;
 }
@@ -2047,7 +2057,10 @@ function renderMemberDetail() {
   renderDetailActiveSwitch(user);
   loadDetailMemberPhoto(user);
   document.getElementById("detail-member-head-phone").innerText = user.phone ? formatPhoneDisplay(user.phone) : "연락처 없음";
-  document.getElementById("detail-member-balance").innerText = `${user.credit_balance.toLocaleString()}원`;
+  // 가족 구성원이면 대표자 잔액(함께 쓰는 잔액)을 보여준다 - 충전/차감도 그 잔액에 반영된다(backend family.lock_wallet).
+  document.getElementById("detail-member-balance").innerText = `${(user.family_head_id ? user.wallet_balance : user.credit_balance).toLocaleString()}원`;
+  document.getElementById("detail-member-balance-label").innerText =
+    user.family_head_id ? `가족 잔액 (대표 ${user.family_head_name || ""})` : "현재 잔액";
   document.getElementById("detail-member-phone").innerText = user.phone ? formatPhoneDisplay(user.phone) : "-";
   document.getElementById("detail-member-birth-date").innerText = user.birth_date || "-";
   document.getElementById("detail-member-church").innerText =
@@ -2057,7 +2070,177 @@ function renderMemberDetail() {
   renderDetailAdminSwitch(user);
 
   renderDetailCardSlots();
+  renderDetailFamily();
   renderDetailHistory();
+}
+
+// ============ 가족(2026-12-06, backend services/family.py) ============
+// 대표자 잔액을 가족이 함께 쓴다. 관리자는 인증 없이 직권으로 묶기/빼기/대표자 바꾸기, 회원이 보낸 요청 승인/거절.
+const FAMILY_TYPE_TAG = { SENIOR: "시니어", CHILD: "어린이" };
+let _detailFamily = null;
+let _familyRequests = [];
+let _familyAddMode = "link";      // link(이 회원 가족에 추가) | approve(요청 승인할 회원 고르기)
+let _familyApproveInviteId = null;
+
+async function renderDetailFamily() {
+  const box = document.getElementById("detail-family-body");
+  if (!box || !currentDetailUserId) return;
+  const userId = currentDetailUserId;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/users/${userId}/family`);
+    if (!res.ok || userId !== currentDetailUserId) return;
+    _detailFamily = await res.json();
+  } catch (err) { console.error("가족 조회 오류:", err); return; }
+  const f = _detailFamily;
+  if (f.role === "none" && !(f.pending_invites || []).length) {
+    box.innerHTML = `<p style="color: var(--text-muted); font-size: 0.85rem; margin: 0.3rem 0 0;">가족이 없어요. "가족 추가"로 이 회원을 대표자로 가족을 묶을 수 있어요.</p>`;
+    return;
+  }
+  const tag = p => FAMILY_TYPE_TAG[p.user_type] ? `<span class="family-type-tag">${FAMILY_TYPE_TAG[p.user_type]}</span>` : "";
+  let html = "";
+  if (f.head && f.role !== "none") {
+    html += `<div class="admin-family-row"><span class="admin-family-name" onclick="openMemberDetail(${f.head.id})"><b>${escapeHtml(f.head.name)}</b>${tag(f.head)}<span class="admin-family-role">대표 · 잔액 ${Number(f.wallet_balance).toLocaleString()}원</span></span></div>`;
+    f.members.forEach(m => {
+      html += `<div class="admin-family-row"><span class="admin-family-name" onclick="openMemberDetail(${m.id})">${escapeHtml(m.name)}${tag(m)}${m.status !== "ACTIVE" ? '<span class="admin-family-role">비활성</span>' : ''}</span>
+        <button type="button" class="family-row-action" onclick="adminFamilyMakeHead(${m.id})">대표로</button>
+        <button type="button" class="family-row-action family-row-muted" onclick="adminFamilyUnlink(${m.id})">빼기</button></div>`;
+    });
+  }
+  (f.pending_invites || []).forEach(inv => {
+    const st = inv.status === "PENDING_CODE" ? "인증번호 대기" : "관리자 확인 요청";
+    html += `<div class="admin-family-row"><span class="admin-family-name">${escapeHtml(inv.name)} <span class="family-pending-tag">${st}</span>
+      <span class="admin-family-role">${escapeHtml(inv.birth_date || "")}${inv.memo ? " · " + escapeHtml(inv.memo) : ""}</span></span>
+      <button type="button" class="family-row-action" onclick="openFamilyApprove(${inv.id})">승인</button>
+      <button type="button" class="family-row-action family-row-muted" onclick="adminFamilyReject(${inv.id})">거절</button></div>`;
+  });
+  box.innerHTML = html;
+}
+
+async function adminFamilyPost(url, method = "POST", body = null) {
+  const res = await adminFetch(url, {
+    method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { await showAlertModal(typeof data.detail === "string" ? data.detail : "처리하지 못했어요."); return null; }
+  await loadAdminUsers();
+  if (currentDetailUserId) renderMemberDetail();
+  loadFamilyRequests();
+  return data;
+}
+
+async function adminFamilyUnlink(memberId) {
+  const m = users.find(u => u.id === memberId);
+  if (!(await showConfirmModal(`${m ? m.name : "이 회원"}님을 가족에서 뺄까요?\n잔액은 대표자에게 그대로 남아요.`))) return;
+  await adminFamilyPost(`${API_BASE}/admin/family/members/${memberId}`, "DELETE");
+}
+
+async function adminFamilyMakeHead(memberId) {
+  const m = users.find(u => u.id === memberId);
+  if (!(await showConfirmModal(`${m ? m.name : "이 회원"}님을 가족 대표자로 바꿀까요?\n가족 잔액도 새 대표자에게 옮겨요.`))) return;
+  await adminFamilyPost(`${API_BASE}/admin/family/members/${memberId}/make-head`);
+}
+
+async function adminFamilyReject(inviteId) {
+  if (!(await showConfirmModal("이 가족 등록 요청을 거절할까요?"))) return;
+  await adminFamilyPost(`${API_BASE}/admin/family/requests/${inviteId}/reject`, "POST", {});
+}
+
+function openFamilyAddModal(mode, inviteId = null) {
+  _familyAddMode = mode;
+  _familyApproveInviteId = inviteId;
+  const title = document.getElementById("family-add-title");
+  const help = document.getElementById("family-add-help");
+  const search = document.getElementById("family-add-search");
+  if (mode === "approve") {
+    const inv = _familyRequests.find(r => r.id === inviteId) || ((_detailFamily && _detailFamily.pending_invites) || []).find(r => r.id === inviteId);
+    title.innerText = "요청 승인 - 회원 고르기";
+    help.innerText = inv ? `${inv.head_name}님이 요청한 가족: ${inv.name} (${inv.birth_date || "생년월일 없음"})\n가족으로 등록할 회원을 골라 주세요.` : "";
+    search.value = inv ? inv.name.replace(/[A-Z]$/, "") : ""; // 동명이인 꼬리(A/B)를 떼고 검색해야 후보가 다 나온다
+  } else {
+    const me = users.find(u => u.id === currentDetailUserId);
+    const headName = me ? (me.family_head_id ? me.family_head_name : me.name) : "";
+    title.innerText = "가족 추가";
+    help.innerText = `${headName}님 가족으로 등록할 회원을 골라 주세요. 인증 없이 바로 등록돼요.\n그 회원 잔액은 대표자 잔액으로 합쳐져요.`;
+    search.value = "";
+  }
+  renderFamilyAddResults();
+  showModal("family-add-modal");
+  setTimeout(() => search.focus(), 50);
+}
+
+function renderFamilyAddResults() {
+  const box = document.getElementById("family-add-results");
+  const q = document.getElementById("family-add-search").value.trim();
+  if (!q) { box.innerHTML = `<p style="color: var(--text-muted); font-size: 0.85rem;">이름을 입력하면 회원이 나와요.</p>`; return; }
+  const list = users.filter(u => u.role !== "ADMIN" && u.id !== currentDetailUserId && (u.name || "").includes(q)).slice(0, 30);
+  if (!list.length) { box.innerHTML = `<p style="color: var(--text-muted); font-size: 0.85rem;">찾는 회원이 없어요.</p>`; return; }
+  box.innerHTML = list.map(u => `
+    <div class="admin-family-row" style="cursor: pointer;" onclick="pickFamilyMember(${u.id})">
+      <span class="admin-family-name">${escapeHtml(u.name)}${FAMILY_TYPE_TAG[u.user_type] ? `<span class="family-type-tag">${FAMILY_TYPE_TAG[u.user_type]}</span>` : ""}
+        <span class="admin-family-role">${escapeHtml(u.birth_date || "생년월일 없음")}${u.family_head_id ? ` · ${escapeHtml(u.family_head_name || "")}님 가족` : ""}</span></span>
+      <span class="user-list-chev">›</span>
+    </div>`).join("");
+}
+
+async function pickFamilyMember(userId) {
+  const u = users.find(x => x.id === userId);
+  if (_familyAddMode === "approve") {
+    if (!(await showConfirmModal(`${u ? u.name : "이 회원"}님을 가족으로 등록할까요?`))) return;
+    const ok = await adminFamilyPost(`${API_BASE}/admin/family/requests/${_familyApproveInviteId}/approve`, "POST", { target_user_id: userId });
+    if (ok) { hideModal("family-add-modal"); renderFamilyRequestsList(); }
+    return;
+  }
+  const me = users.find(x => x.id === currentDetailUserId);
+  if (!me) return;
+  const headId = me.family_head_id || me.id;
+  if (!(await showConfirmModal(`${u ? u.name : "이 회원"}님을 ${me.family_head_id ? me.family_head_name : me.name}님 가족으로 등록할까요?`))) return;
+  const ok = await adminFamilyPost(`${API_BASE}/admin/family/link`, "POST", { head_id: headId, member_id: userId });
+  if (ok) hideModal("family-add-modal");
+}
+
+// 요청 승인 - 대상이 하나로 정해져 있으면 바로 확인, 아니면(명단에서 못 찾음/동명이인) 회원을 고르게 한다.
+async function openFamilyApprove(inviteId) {
+  const inv = _familyRequests.find(r => r.id === inviteId) || ((_detailFamily && _detailFamily.pending_invites) || []).find(r => r.id === inviteId);
+  if (inv && inv.target_user_id) {
+    if (!(await showConfirmModal(`${inv.head_name}님 가족으로 ${inv.target_name}님을 등록할까요?`))) return;
+    const ok = await adminFamilyPost(`${API_BASE}/admin/family/requests/${inviteId}/approve`, "POST", {});
+    if (ok) renderFamilyRequestsList();
+    return;
+  }
+  openFamilyAddModal("approve", inviteId);
+}
+
+async function loadFamilyRequests() {
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/family/requests`);
+    if (!res.ok) return;
+    _familyRequests = await res.json();
+  } catch (err) { console.error("가족 요청 조회 오류:", err); return; }
+  const card = document.getElementById("admin-family-requests-card");
+  if (card) card.style.display = _familyRequests.length ? "" : "none";
+  const cnt = document.getElementById("admin-family-requests-count");
+  if (cnt) cnt.innerText = _familyRequests.length;
+  if (document.getElementById("family-requests-modal")?.classList.contains("active")) renderFamilyRequestsList();
+}
+
+function openFamilyRequestsModal() {
+  renderFamilyRequestsList();
+  showModal("family-requests-modal");
+}
+
+function renderFamilyRequestsList() {
+  const box = document.getElementById("family-requests-list");
+  if (!box) return;
+  if (!_familyRequests.length) { box.innerHTML = `<p style="color: var(--text-muted);">처리할 요청이 없어요.</p>`; return; }
+  box.innerHTML = _familyRequests.map(r => `
+    <div class="admin-family-row" style="align-items: flex-start;">
+      <span class="admin-family-name">
+        <b>${escapeHtml(r.name)}</b> <span class="admin-family-role">${escapeHtml(r.birth_date || "")}</span>
+        <div class="admin-family-role" style="margin: 0.15rem 0 0;">요청: ${escapeHtml(r.head_name || "")} · ${escapeHtml(r.memo || "")}${r.target_name ? ` · 대상 ${escapeHtml(r.target_name)}` : ""}</div>
+      </span>
+      <button type="button" class="family-row-action" onclick="openFamilyApprove(${r.id})">승인</button>
+      <button type="button" class="family-row-action family-row-muted" onclick="adminFamilyReject(${r.id})">거절</button>
+    </div>`).join("");
 }
 
 // #27: 정지/삭제가 정보수정 모달 안으로 옮겨가면서, 계정 정지 버튼 상태(라벨/색/비활성화)는

@@ -37,12 +37,28 @@ class User(Base):
     # 프로필 사진을 마지막으로 바꾼 시각 - NULL이면 사진 없음. 이미지 자체는 회원 목록 조회가
     # 무거워지지 않게 user_photos에 따로 두고, 이 값은 사진 URL 캐시버스팅(?v=)에도 쓴다.
     photo_updated_at = Column(DateTime, nullable=True)
+    # 가족(2026-12-06, services/family.py) - 가족 구성원이면 대표자 id. 구성원의 결제·충전은 전부 대표자 잔액
+    # (credit_balance)에서 오가고 구성원 본인 credit_balance는 0으로 둔다. 대표자 자신은 NULL.
+    family_head_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
+    family_head = relationship("User", remote_side=[id], foreign_keys=[family_head_id], lazy="select")
+
+    @property
+    def family_head_name(self):
+        return self.family_head.name if self.family_head_id and self.family_head else None
+
+    @property
+    def wallet_balance(self) -> int:
+        """실제로 쓸 수 있는 잔액 - 가족 구성원이면 대표자 잔액."""
+        if self.family_head_id and self.family_head:
+            return self.family_head.credit_balance
+        return self.credit_balance
+
     cards = relationship("NFCCard", back_populates="owner")
     deposits = relationship("DepositHistory", foreign_keys="[DepositHistory.user_id]", back_populates="user")
-    payments = relationship("PaymentTransaction", back_populates="user")
+    payments = relationship("PaymentTransaction", foreign_keys="[PaymentTransaction.user_id]", back_populates="user")
 
 class UserPhoto(Base):
     """회원 프로필 사진(관리자 화면 표시용). users와 1:1 - 목록 조회 때 바이너리를 안 끌고
@@ -135,6 +151,7 @@ class BankTransaction(Base):
     resolved_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     reminder_sent_at = Column(DateTime, nullable=True) # 미완료 충전 안내 문자 보낸 시각(services/deposit_reminder.py, 건당 1회)
+    wallet_user_id = Column(Integer, nullable=True, index=True) # 실제로 충전된 잔액 주인(가족 구성원 입금이면 대표자). NULL이면 matched_user_id
 
     matched_user = relationship("User", foreign_keys=[matched_user_id])
 
@@ -182,8 +199,9 @@ class PaymentTransaction(Base):
     status = Column(String(20), default="SUCCESS") # SUCCESS, FAILED
     failure_reason = Column(String(200), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    wallet_user_id = Column(Integer, nullable=True, index=True) # 잔액이 빠진 회원(가족 구성원 결제면 대표자). NULL이면 user_id
 
-    user = relationship("User", back_populates="payments")
+    user = relationship("User", foreign_keys=[user_id], back_populates="payments")
 
 class PushSubscription(Base):
     """회원/관리자 기기의 Web Push 구독 정보 (기기/브라우저별로 별도 행 - 다중 기기 허용).
@@ -275,3 +293,25 @@ class AppSetting(Base):
     key = Column(String(50), primary_key=True)
     value = Column(String(200), nullable=False)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+
+class FamilyInvite(Base):
+    """가족 초대/요청(2026-12-06, services/family.py). 대표자가 이름 + 생년월일로 초대한다.
+    대상에게 휴대폰 번호가 있으면 그 번호로 인증번호 문자 → 대표자가 입력하면 등록(PENDING_CODE),
+    번호가 없거나 명단에서 못 찾으면 관리자 요청(PENDING_ADMIN) → 관리자가 승인/거절.
+    status: PENDING_CODE / PENDING_ADMIN / APPROVED / REJECTED / CANCELED / EXPIRED"""
+    __tablename__ = "family_invites"
+
+    id = Column(Integer, primary_key=True, index=True)
+    head_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    target_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    name = Column(String(50), nullable=False)
+    birth_date = Column(Date, nullable=True)
+    status = Column(String(20), nullable=False, default="PENDING_CODE", index=True)
+    code_hash = Column(String(100), nullable=True)
+    attempts = Column(Integer, default=0, nullable=False)
+    sms_id = Column(Integer, nullable=True)
+    memo = Column(String(200), nullable=True)
+    resolved_by_admin_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    resolved_at = Column(DateTime, nullable=True)

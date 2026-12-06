@@ -8,15 +8,16 @@ from app import models, schemas
 from app.services import member_age
 
 
-def _bank_items(db: Session, user_id: int, before: Optional[datetime.datetime], limit: int) -> List[schemas.HistoryItemResponse]:
+def _bank_items(db: Session, user_id: int, before: Optional[datetime.datetime], limit: int, viewer_id: Optional[int] = None) -> List[schemas.HistoryItemResponse]:
     """계좌이체 입금 - 실제 반영 시각(resolved_at) 기준. PENDING/ERROR는 아직 회원 잔액에
     영향이 없거나(PENDING) 매칭된 회원이 없어(ERROR) 이용내역 대상이 아니다.
     resolved_at 컬럼 도입 이전의 오래된 CREDITED 행은 이 값이 NULL이라, created_at으로
     대체해서 취급한다(COALESCE) - 안 그러면 NULL이 DESC 정렬에서 맨 앞으로 튀거나
     (Postgres 기본 NULLS FIRST), 커서 필터에 걸려 다음 페이지에서 영영 누락된다."""
     event_col = func.coalesce(models.BankTransaction.resolved_at, models.BankTransaction.created_at)
+    # 가족(services/family.py): 대표자 잔액에 들어간 구성원 입금은 wallet_user_id가 대표자다.
     q = db.query(models.BankTransaction).filter(
-        models.BankTransaction.matched_user_id == user_id,
+        func.coalesce(models.BankTransaction.wallet_user_id, models.BankTransaction.matched_user_id) == user_id,
         models.BankTransaction.status.in_(["CREDITED", "CREDITED_MANUAL", "OTHER"]),
     )
     if before is not None:
@@ -33,6 +34,8 @@ def _bank_items(db: Session, user_id: int, before: Optional[datetime.datetime], 
             label, badge_class, category = "금액 충전", "status-done", "bank_charge"
             amount_text, amount_class = f"+{t.amount:,}원", "amount-positive"
             reason = "본인 확인 후 충전" if t.status == "CREDITED" else (t.resolution_memo or "관리자가 대신 충전 처리")
+        if t.matched_user_id and t.matched_user_id != (viewer_id or user_id):
+            reason = f"{_name(db, t.matched_user_id)} · {reason}"
         items.append(schemas.HistoryItemResponse(
             label=label, badge_class=badge_class, category=category, amount=t.amount,
             amount_text=amount_text, amount_class=amount_class,
@@ -41,7 +44,7 @@ def _bank_items(db: Session, user_id: int, before: Optional[datetime.datetime], 
     return items
 
 
-def _admin_deposit_items(db: Session, user_id: int, before: Optional[datetime.datetime], limit: int) -> List[schemas.HistoryItemResponse]:
+def _admin_deposit_items(db: Session, user_id: int, before: Optional[datetime.datetime], limit: int, viewer_id: Optional[int] = None) -> List[schemas.HistoryItemResponse]:
     """관리자 직권 충전/차감 - 계좌이체(BANK_TRANSFER)는 _bank_items가 이미 다루므로 제외."""
     q = db.query(models.DepositHistory).filter(
         models.DepositHistory.user_id == user_id,
@@ -53,8 +56,10 @@ def _admin_deposit_items(db: Session, user_id: int, before: Optional[datetime.da
 
     items = []
     for h in rows:
-        is_deduct = h.deposit_type == "ADMIN_MANUAL_DEDUCT"
+        is_deduct = h.deposit_type == "ADMIN_MANUAL_DEDUCT" or (h.amount or 0) < 0
         label = "금액 차감" if is_deduct else "금액 충전"
+        if h.deposit_type == "FAMILY_TRANSFER":
+            label = "가족 잔액 이동"
         badge_class = "status-rejected" if is_deduct else "status-done"
         category = "admin_deduct" if is_deduct else "admin_charge"
         amount_class = "amount-negative" if is_deduct else "amount-positive"
@@ -68,8 +73,15 @@ def _admin_deposit_items(db: Session, user_id: int, before: Optional[datetime.da
     return items
 
 
-def _payment_items(db: Session, user_id: int, before: Optional[datetime.datetime], limit: int) -> List[schemas.HistoryItemResponse]:
-    q = db.query(models.PaymentTransaction).filter(models.PaymentTransaction.user_id == user_id)
+def _name(db: Session, user_id: int) -> str:
+    u = db.get(models.User, user_id)
+    return u.name if u else "탈퇴한 회원"
+
+
+def _payment_items(db: Session, user_id: int, before: Optional[datetime.datetime], limit: int, viewer_id: Optional[int] = None) -> List[schemas.HistoryItemResponse]:
+    # 가족 구성원 결제는 wallet_user_id가 대표자 - 잔액 주인(user_id = 지갑) 기준으로 모은다.
+    q = db.query(models.PaymentTransaction).filter(
+        func.coalesce(models.PaymentTransaction.wallet_user_id, models.PaymentTransaction.user_id) == user_id)
     if before is not None:
         q = q.filter(models.PaymentTransaction.created_at < before)
     rows = q.order_by(models.PaymentTransaction.created_at.desc()).limit(limit).all()
@@ -97,6 +109,8 @@ def _payment_items(db: Session, user_id: int, before: Optional[datetime.datetime
         else:
             kiosk_name = kiosk_names.get(p.kiosk_device_id)
             reason = " · ".join(filter(None, [kiosk_name, p.product_details])) or "-"
+        if p.user_id != (viewer_id or user_id):
+            reason = f"{_name(db, p.user_id)} · {reason}"  # 가족 구성원이 쓴 건
         items.append(schemas.HistoryItemResponse(
             label=label, badge_class=badge_class, category=category, amount=-p.amount,
             amount_text=f"-{p.amount:,}원", amount_class=amount_class,
@@ -143,10 +157,13 @@ def get_history_page(db: Session, user_id: int, before: Optional[datetime.dateti
     매 호출마다 세 소스 전부를 "before 이전" 조건으로 다시 조회해 각각 최대 limit개씩 가져온 뒤
     합쳐서 최신순 정렬 후 상위 limit개만 반환한다 - 이러면 특정 소스에 항목이 몰려서 이번
     페이지에서 밀린 것도 다음 페이지에서 자연스럽게 다시 조회되어 누락되지 않는다."""
+    # 가족이면 함께 쓰는 잔액(대표자) 기준으로 가족 모두의 내역을 보여주고, 본인이 아닌 사람 건엔 이름을 붙인다.
+    viewer = db.get(models.User, user_id)
+    wallet = viewer.family_head_id if viewer and viewer.family_head_id else user_id
     candidates = (
-        _bank_items(db, user_id, before, limit)
-        + _admin_deposit_items(db, user_id, before, limit)
-        + _payment_items(db, user_id, before, limit)
+        _bank_items(db, wallet, before, limit, user_id)
+        + _admin_deposit_items(db, wallet, before, limit, user_id)
+        + _payment_items(db, wallet, before, limit, user_id)
     )
     candidates.sort(key=lambda i: i.event_time, reverse=True)
     page = candidates[:limit]

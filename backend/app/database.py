@@ -320,6 +320,15 @@ def _migrate_and_seed():
             ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS offline_alert VARCHAR(10);
             ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS status_alerted_at TIMESTAMP;
         """, "kiosk_devices offline alert columns")
+        # 가족(services/family.py) - family_invites 테이블은 create_all이 만든다.
+        _run_migration_step(db, """
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS family_head_id INTEGER REFERENCES users(id);
+            CREATE INDEX IF NOT EXISTS ix_users_family_head_id ON users (family_head_id);
+            ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS wallet_user_id INTEGER;
+            CREATE INDEX IF NOT EXISTS ix_payment_transactions_wallet_user_id ON payment_transactions (wallet_user_id);
+            ALTER TABLE bank_transactions ADD COLUMN IF NOT EXISTS wallet_user_id INTEGER;
+            CREATE INDEX IF NOT EXISTS ix_bank_transactions_wallet_user_id ON bank_transactions (wallet_user_id);
+        """, "family columns")
         if not is_sqlite:
             try:
                 _add_password_set_column(db)

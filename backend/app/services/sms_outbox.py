@@ -52,6 +52,8 @@ def blocked_recipient(db: Session, phone: str, user_id: Optional[int], source: O
     if user is not None and user.status != "ACTIVE":
         if source == "activation" and user.status == "INACTIVE" and not user.password_set:
             return None
+        if source == "family" and user.status == "INACTIVE":
+            return None  # 가족 초대 인증번호(services/family.py) - 아직 가입 안 한 가족에게도 보낸다
         return user
     return None
 

@@ -22,7 +22,7 @@ from app.services.deposit_matcher import match_new_deposit, park_inactive_deposi
 from app.services.history import get_history_page, get_kiosk_payment_history_page
 from app.services.push import send_push_to_user, send_push_to_admins
 from app.services import sms_outbox, account_activation, deposit_reminder
-from app.services import member_age, admin_auth, card_lookup, sms_sender_watch, kiosk_watch
+from app.services import member_age, admin_auth, card_lookup, sms_sender_watch, kiosk_watch, family
 from app.ws_manager import manager, notify_admins, notify_admins_alert, notify_user, notify_kiosk, notify_all_kiosks, start_ws_bus
 
 app = FastAPI(
@@ -226,14 +226,17 @@ def user_login(req: schemas.UserLoginRequest, db: Session = Depends(get_db)):
     return schemas.UserLoginResponse(
         id=user.id, username=user.username, name=user.name, phone=user.phone,
         role=user.role, user_type=user.user_type, bank_name=user.bank_name,
-        account_number=user.account_number, credit_balance=user.credit_balance,
+        account_number=user.account_number, credit_balance=user.wallet_balance,
         status=user.status, password_set=user.password_set, created_at=user.created_at, token=token,
+        family_head_id=user.family_head_id, family_head_name=user.family_head_name, wallet_balance=user.wallet_balance,
     )
 
 @app.get("/api/users/me", response_model=schemas.UserResponse)
 def get_my_info(user: models.User = Depends(require_user_auth)):
-    """로그인한 본인 정보 + 잔액 조회."""
-    return user
+    """로그인한 본인 정보 + 잔액 조회. 가족 구성원이면 credit_balance도 대표자 잔액(함께 쓰는 잔액)으로 준다."""
+    res = schemas.UserResponse.model_validate(user)
+    res.credit_balance = user.wallet_balance
+    return res
 
 @app.get("/api/users/me/qr-card")
 def get_my_qr_card(user: models.User = Depends(require_user_auth), db: Session = Depends(get_db)):
@@ -303,10 +306,147 @@ async def complete_activation(req: schemas.ActivationCompleteRequest, db: Sessio
     return schemas.UserLoginResponse(
         id=user.id, username=user.username, name=user.name, phone=user.phone,
         role=user.role, user_type=user.user_type, bank_name=user.bank_name,
-        account_number=user.account_number, credit_balance=user.credit_balance,
+        account_number=user.account_number, credit_balance=user.wallet_balance,
         status=user.status, password_set=user.password_set, created_at=user.created_at,
+        family_head_id=user.family_head_id, family_head_name=user.family_head_name, wallet_balance=user.wallet_balance,
         token=security.create_user_token(user.id),
     )
+
+# ================= 가족(services/family.py) =================
+# 대표자 한 명의 잔액을 가족이 함께 쓴다. 회원 앱: 이름 + 생년월일로 초대 → 번호 있으면 인증번호(대상에게 문자,
+# 대표자가 입력), 없으면 관리자 요청. 관리자는 인증 없이 직권으로 묶기/빼기/대표자 바꾸기/요청 승인·거절.
+
+def _family_call(fn, *args):
+    try:
+        return fn(*args)
+    except family.FamilyError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+async def _family_changed(*user_ids):
+    await notify_admins(["users", "family"])
+    for uid in {u for u in user_ids if u}:
+        await notify_user(uid, ["me", "family"])
+        stats_cache.bust(_user_stats_cache_key(uid))
+
+
+@app.get("/api/family/me")
+def get_my_family(db: Session = Depends(get_db), user: models.User = Depends(require_user_auth)):
+    return family.summary(db, user)
+
+
+@app.post("/api/family/invites")
+async def create_family_invite(req: schemas.FamilyInviteRequest, db: Session = Depends(get_db),
+                               user: models.User = Depends(require_user_auth)):
+    inv, kind = _family_call(family.create_invite, db, user, req.name, req.birth_date)
+    if kind == "admin":
+        await notify_admins(["family"])
+        msg = f"{user.name}님이 가족 {inv.name}님 등록을 요청했어요 ({inv.memo or '확인 필요'})"
+        await run_in_threadpool(lambda: send_push_to_admins(db, "가족 등록 요청", msg, category="family", entity_id=inv.id))
+        await notify_admins_alert("가족 등록 요청", msg, category="family", entity_id=inv.id)
+        await notify_admins(["sms"])
+    else:
+        await notify_admins(["sms"])  # 인증번호 문자를 발송 기기가 바로 가져가게
+    target = db.get(models.User, inv.target_user_id) if inv.target_user_id else None
+    return {
+        "invite_id": inv.id,
+        "kind": kind,
+        "target_name": target.name if target else inv.name,
+        "phone_masked": family._mask(target.phone) if kind == "code" and target else None,
+        "code_ttl_seconds": family.CODE_TTL_SECONDS,
+    }
+
+
+@app.post("/api/family/invites/{invite_id}/verify")
+async def verify_family_invite(invite_id: int, req: schemas.FamilyVerifyRequest, db: Session = Depends(get_db),
+                               user: models.User = Depends(require_user_auth)):
+    member = _family_call(family.verify_invite, db, user, invite_id, req.code)
+    await _family_changed(user.id, member.id)
+    return family.summary(db, db.get(models.User, user.id))
+
+
+@app.delete("/api/family/invites/{invite_id}")
+def cancel_family_invite(invite_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_user_auth)):
+    _family_call(family.cancel_invite, db, user, invite_id)
+    return family.summary(db, user)
+
+
+@app.delete("/api/family/members/{member_id}")
+async def remove_family_member(member_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_user_auth)):
+    """대표자가 구성원을 뺀다(돈은 대표자에게 남는다)."""
+    member = db.get(models.User, member_id)
+    if not member:
+        raise HTTPException(status_code=404, detail="회원을 찾을 수 없어요.")
+    _family_call(family.unlink, db, member, user.id)
+    await _family_changed(user.id, member_id)
+    return family.summary(db, db.get(models.User, user.id))
+
+
+@app.get("/api/admin/family/requests")
+def admin_family_requests(db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    return family.pending_admin_requests(db)
+
+
+@app.post("/api/admin/family/requests/{invite_id}/approve")
+async def admin_approve_family_request(invite_id: int, req: schemas.FamilyApproveRequest, db: Session = Depends(get_db),
+                                       admin: models.User = Depends(require_admin_auth)):
+    member = _family_call(family.admin_approve, db, invite_id, req.target_user_id, admin.id)
+    await _family_changed(member.family_head_id, member.id)
+    await run_in_threadpool(send_push_to_user, db, member.family_head_id, "가족 등록 완료", f"{member.name}님이 가족으로 등록됐어요.")
+    return {"success": True, "message": f"{member.name}님을 가족으로 등록했어요."}
+
+
+@app.post("/api/admin/family/requests/{invite_id}/reject")
+async def admin_reject_family_request(invite_id: int, req: schemas.FamilyRejectRequest, db: Session = Depends(get_db),
+                                      admin: models.User = Depends(require_admin_auth)):
+    inv = db.get(models.FamilyInvite, invite_id)
+    _family_call(family.admin_reject, db, invite_id, admin.id, req.memo)
+    if inv:
+        await _family_changed(inv.head_id)
+    return {"success": True, "message": "요청을 거절했어요."}
+
+
+@app.get("/api/admin/users/{user_id}/family")
+def admin_user_family(user_id: int, db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    user = db.get(models.User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
+    return family.summary(db, user)
+
+
+@app.post("/api/admin/family/link")
+async def admin_family_link(req: schemas.FamilyLinkRequest, db: Session = Depends(get_db),
+                            admin: models.User = Depends(require_admin_auth)):
+    head = db.get(models.User, req.head_id)
+    member = db.get(models.User, req.member_id)
+    if not head or not member:
+        raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
+    member = _family_call(family.link, db, head, member, admin.id)
+    await _family_changed(head.id, member.id)
+    return {"success": True, "message": f"{member.name}님을 {head.name}님 가족으로 등록했어요."}
+
+
+@app.delete("/api/admin/family/members/{member_id}")
+async def admin_family_unlink(member_id: int, db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    member = db.get(models.User, member_id)
+    if not member:
+        raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
+    head_id = member.family_head_id
+    _family_call(family.unlink, db, member)
+    await _family_changed(head_id, member_id)
+    return {"success": True, "message": f"{member.name}님을 가족에서 뺐어요."}
+
+
+@app.post("/api/admin/family/members/{member_id}/make-head")
+async def admin_family_make_head(member_id: int, db: Session = Depends(get_db), admin: models.User = Depends(require_admin_auth)):
+    member = db.get(models.User, member_id)
+    if not member:
+        raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
+    old_head = member.family_head_id
+    member = _family_call(family.make_head, db, member, admin.id)
+    await _family_changed(old_head, member.id, *[m.id for m in family.members_of(db, member.id)])
+    return {"success": True, "message": f"{member.name}님이 가족 대표자가 됐어요."}
+
 
 # ================= 미완료 충전 안내 문자 - "본인 입금 아님" 링크 (#deposit-reminder) =================
 # 문자 속 링크(/user?deny=<토큰>)를 누르면 회원 앱이 이 API로 내용을 보여주고 확인을 받는다.
@@ -764,27 +904,35 @@ async def admin_recharge_credit(
     if not user:
         raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
     _require_active_for_deposit(user)
+    # 가족 구성원이면 대표자 잔액에 충전한다(services/family.py).
+    wallet = family.lock_wallet(db, user) if user.family_head_id else user
+    memo = req.memo or "관리자 직권 충전"
+    if wallet.id != user.id:
+        memo = f"[가족 {user.name}] {memo}"[:200]
 
-    user.credit_balance += req.amount
+    wallet.credit_balance += req.amount
     db.add(models.DepositHistory(
-        user_id=user.id,
+        user_id=wallet.id,
         amount=req.amount,
         deposit_type="ADMIN_MANUAL",
-        memo=req.memo or "관리자 직권 충전",
+        memo=memo,
         admin_id=admin.id,
-        balance_after=user.credit_balance,
+        balance_after=wallet.credit_balance,
     ))
     db.commit()
-    db.refresh(user)
-    stats_cache.bust(ADMIN_STATS_CACHE_KEY, _user_stats_cache_key(user.id))
+    db.refresh(wallet)
+    stats_cache.bust(ADMIN_STATS_CACHE_KEY, _user_stats_cache_key(user.id), _user_stats_cache_key(wallet.id))
 
     await notify_admins(["users", "stats", "deposits"])
     await notify_user(user.id, ["me"])
-    await run_in_threadpool(send_push_to_user, db, user.id, "충전 완료", f"{req.amount:,}원이 충전되었습니다 (잔액 {user.credit_balance:,}원)")
+    if wallet.id != user.id:
+        await notify_user(wallet.id, ["me"])
+    await run_in_threadpool(send_push_to_user, db, wallet.id, "충전 완료", f"{req.amount:,}원이 충전되었습니다 (잔액 {wallet.credit_balance:,}원)")
     return {
         "success": True,
-        "message": f"{user.name}님에게 {req.amount:,}원이 충전되었습니다.",
-        "new_balance": user.credit_balance
+        "message": f"{user.name}님에게 {req.amount:,}원이 충전되었습니다."
+                   + (f" (가족 대표 {wallet.name}님 잔액)" if wallet.id != user.id else ""),
+        "new_balance": wallet.credit_balance
     }
 
 @app.post("/api/admin/deduct-credit")
@@ -798,28 +946,35 @@ async def admin_deduct_credit(
     user = db.query(models.User).filter(models.User.id == req.user_id).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
-    if user.credit_balance < req.amount:
-        raise HTTPException(status_code=400, detail=f"잔액이 부족합니다. (현재 잔액 {user.credit_balance:,}원)")
+    wallet = family.lock_wallet(db, user) if user.family_head_id else user
+    if wallet.credit_balance < req.amount:
+        raise HTTPException(status_code=400, detail=f"잔액이 부족합니다. (현재 잔액 {wallet.credit_balance:,}원)")
+    memo = req.memo or "관리자 직권 차감"
+    if wallet.id != user.id:
+        memo = f"[가족 {user.name}] {memo}"[:200]
 
-    user.credit_balance -= req.amount
+    wallet.credit_balance -= req.amount
     db.add(models.DepositHistory(
-        user_id=user.id,
+        user_id=wallet.id,
         amount=-req.amount,
         deposit_type="ADMIN_MANUAL_DEDUCT",
-        memo=req.memo or "관리자 직권 차감",
+        memo=memo,
         admin_id=admin.id,
-        balance_after=user.credit_balance,
+        balance_after=wallet.credit_balance,
     ))
     db.commit()
-    db.refresh(user)
-    stats_cache.bust(ADMIN_STATS_CACHE_KEY, _user_stats_cache_key(user.id))
+    db.refresh(wallet)
+    stats_cache.bust(ADMIN_STATS_CACHE_KEY, _user_stats_cache_key(user.id), _user_stats_cache_key(wallet.id))
 
     await notify_admins(["users", "stats", "deposits"])
     await notify_user(user.id, ["me"])
+    if wallet.id != user.id:
+        await notify_user(wallet.id, ["me"])
     return {
         "success": True,
-        "message": f"{user.name}님의 잔액에서 {req.amount:,}원이 차감되었습니다.",
-        "new_balance": user.credit_balance
+        "message": f"{user.name}님의 잔액에서 {req.amount:,}원이 차감되었습니다."
+                   + (f" (가족 대표 {wallet.name}님 잔액)" if wallet.id != user.id else ""),
+        "new_balance": wallet.credit_balance
     }
 
 @app.post("/api/admin/users/{user_id}/status")
@@ -869,8 +1024,13 @@ async def admin_delete_user(
     )
     if has_history:
         raise HTTPException(status_code=400, detail="결제/입금/충전 이력이 있는 회원은 삭제할 수 없습니다. 대신 '정지' 처리를 이용하세요.")
+    if family.is_head(db, user):
+        raise HTTPException(status_code=400, detail="가족 구성원이 있는 대표자는 삭제할 수 없습니다. 먼저 가족을 정리해 주세요.")
 
     user_name = user.name
+    db.query(models.FamilyInvite).filter(
+        (models.FamilyInvite.head_id == user_id) | (models.FamilyInvite.target_user_id == user_id)
+    ).delete(synchronize_session=False)
     db.query(models.NFCCard).filter(models.NFCCard.user_id == user_id).delete()
     db.delete(user)
     db.commit()
@@ -1288,7 +1448,7 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
                 status="CONFIRM_REQUIRED",
                 message="추가 결제 하시겠습니까?",
                 total_amount=0,
-                balance_after=user.credit_balance
+                balance_after=user.wallet_balance
             )
 
     merchant = None
@@ -1322,6 +1482,10 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
         raise HTTPException(status_code=400, detail="아직 이용이 열리지 않은 회원입니다. 교회 사무실에 문의해 주세요.")
     if not user or user.status != "ACTIVE":
         raise HTTPException(status_code=400, detail="유효하지 않은 회원입니다.")
+    # 가족 구성원이면 대표자 잔액에서 뺀다(services/family.py). 가격은 결제한 사람 본인 회원 유형으로.
+    wallet = family.lock_wallet(db, user) if user.family_head_id else user
+    if wallet.status != "ACTIVE":
+        raise HTTPException(status_code=400, detail="가족 대표자 계정을 쓸 수 없는 상태예요. 교회 사무실에 문의해 주세요.")
 
     # 2. 선택한 메뉴 및 수량 계산 (시니어/일반 자동 할인가 적용)
     total_amount = 0
@@ -1350,34 +1514,36 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
         raise HTTPException(status_code=400, detail="메뉴를 먼저 선택해 주세요.")
 
     # 3. 잔액 검증
-    if user.credit_balance < total_amount:
+    if wallet.credit_balance < total_amount:
         # 실패 트랜잭션 기록
         tx_failed = models.PaymentTransaction(
             user_id=user.id,
+            wallet_user_id=wallet.id if wallet.id != user.id else None,
             card_id=card.id,
             merchant_id=merchant_id,
             product_details=", ".join(item_summaries),
             amount=total_amount,
-            balance_after=user.credit_balance,
+            balance_after=wallet.credit_balance,
             status="FAILED",
             failure_reason="잔액 부족"
         )
         db.add(tx_failed)
         db.commit()
-        raise HTTPException(status_code=400, detail=f"잔액이 부족합니다. (필요: {total_amount:,}원, 잔액: {user.credit_balance:,}원)")
+        raise HTTPException(status_code=400, detail=f"잔액이 부족합니다. (필요: {total_amount:,}원, 잔액: {wallet.credit_balance:,}원)")
 
     # 4. 크레딧 차감
-    user.credit_balance -= total_amount
+    wallet.credit_balance -= total_amount
 
     # 5. 성공 트랜잭션 기록
     tx_success = models.PaymentTransaction(
         user_id=user.id,
+        wallet_user_id=wallet.id if wallet.id != user.id else None,
         card_id=card.id,
         merchant_id=merchant_id,
         kiosk_device_id=kiosk_dev.id if kiosk_dev else None,
         product_details=", ".join(item_summaries),
         amount=total_amount,
-        balance_after=user.credit_balance,
+        balance_after=wallet.credit_balance,
         status="SUCCESS"
     )
     db.add(tx_success)
@@ -1396,7 +1562,7 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
         ))
     db.commit()
 
-    return "success", tx_success, user, total_amount, item_summaries
+    return "success", tx_success, user, total_amount, item_summaries, wallet
 
 
 @app.post("/api/payments/pay", response_model=schemas.PaymentResponse)
@@ -1406,12 +1572,16 @@ async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends
     if outcome[0] == "confirm_required":
         return outcome[1]
 
-    _, tx_success, user, total_amount, item_summaries = outcome
+    _, tx_success, user, total_amount, item_summaries, wallet = outcome
     stats_cache.bust(ADMIN_STATS_CACHE_KEY, _user_stats_cache_key(user.id))
+    if wallet.id != user.id:
+        stats_cache.bust(_user_stats_cache_key(wallet.id))
 
     # 결제로 잔액이 바뀌었으므로 관리자 대시보드와 결제한 회원 본인 화면을 갱신
     await notify_admins(["users", "stats"])
     await notify_user(user.id, ["me"])
+    if wallet.id != user.id:
+        await notify_user(wallet.id, ["me"])
     # 관리자에게는 "결제 발생", 결제한 회원 본인에게는 결제 확인 푸시를 같은 스레드에서 순차 발송
     # (동기 네트워크 호출이라 이벤트 루프를 막지 않도록 threadpool로 - 둘 다 같은 db 세션을 쓰므로
     # 병렬이 아니라 순차로 돌린다).
@@ -1422,8 +1592,13 @@ async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends
         )
         send_push_to_user(
             db, user.id, "결제 완료",
-            f"{total_amount:,}원이 결제되었습니다 ({', '.join(item_summaries)}) - 잔액 {user.credit_balance:,}원"
+            f"{total_amount:,}원이 결제되었습니다 ({', '.join(item_summaries)}) - 잔액 {wallet.credit_balance:,}원"
         )
+        if wallet.id != user.id:
+            send_push_to_user(
+                db, wallet.id, "가족 결제",
+                f"{user.name}님이 {total_amount:,}원 결제했어요 ({', '.join(item_summaries)}) - 잔액 {wallet.credit_balance:,}원"
+            )
     await run_in_threadpool(_send_payment_pushes)
     await notify_admins_alert(
         "결제 발생", f"{user.name}님 {total_amount:,}원 결제 ({', '.join(item_summaries)})",
@@ -1437,7 +1612,7 @@ async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends
         user_name=user.name,
         user_type=user_type_label,
         total_amount=total_amount,
-        balance_after=user.credit_balance,
+        balance_after=wallet.credit_balance,
         status="SUCCESS",
         message="결제되었습니다.",
         created_at=tx_success.created_at
@@ -1502,9 +1677,11 @@ def get_charge_guide(user: models.User = Depends(require_user_auth)):
 
 @app.get("/api/bank-transactions/me", response_model=List[schemas.BankTransactionResponse])
 def get_my_bank_transactions(db: Session = Depends(get_db), user: models.User = Depends(require_user_auth)):
-    """본인 이름으로 확인된 입금 내역(대기 중인 것 + 과거 처리된 것 모두 포함)."""
+    """본인 이름으로 확인된 입금 내역(대기 중인 것 + 과거 처리된 것 모두 포함). 가족이면 가족 모두의 입금 -
+    잔액을 함께 쓰므로 누구 이름으로 들어온 입금이든 가족 누구나 충전할 수 있다."""
+    ids = family.family_user_ids(db, user) if (user.family_head_id or family.is_head(db, user)) else [user.id]
     txns = db.query(models.BankTransaction).filter(
-        models.BankTransaction.matched_user_id == user.id
+        models.BankTransaction.matched_user_id.in_(ids)
     ).order_by(models.BankTransaction.id.desc()).all()
     return [_bank_txn_response(db, t) for t in txns]
 
@@ -1515,8 +1692,10 @@ async def claim_bank_transaction(
     user: models.User = Depends(require_user_auth),
 ):
     """회원이 본인 앞으로 매칭된 대기 중인 입금 건을 선택해 직접 충전을 완료한다."""
-    txn = db.query(models.BankTransaction).filter(models.BankTransaction.id == txn_id).first()
-    if not txn or txn.matched_user_id != user.id:
+    # 같은 입금을 두 번 누르거나 가족 둘이 동시에 눌러도 한 번만 충전되게 입금 row를 잠근다.
+    txn = db.query(models.BankTransaction).filter(models.BankTransaction.id == txn_id).with_for_update().first()
+    allowed = family.family_user_ids(db, user) if (user.family_head_id or family.is_head(db, user)) else [user.id]
+    if not txn or txn.matched_user_id not in allowed:
         raise HTTPException(status_code=404, detail="입금 건을 찾을 수 없습니다.")
     if txn.status != "PENDING":
         raise HTTPException(status_code=400, detail="이미 처리되었거나 처리할 수 없는 입금 건입니다.")
@@ -1526,28 +1705,27 @@ async def claim_bank_transaction(
 
     # 동시 처리 시 lost update 방지 - 잔액 갱신 직전에 회원 row를 FOR UPDATE로 잠그고
     # 락 획득 후의 최신 잔액을 다시 읽는다(auth 의존성이 먼저 로드한 값이 오래됐을 수 있음).
-    user = (
-        db.query(models.User)
-        .filter(models.User.id == user.id)
-        .populate_existing()
-        .with_for_update()
-        .first()
-    )
+    # 가족이면 대표자 잔액(services/family.py).
+    wallet = family.lock_wallet(db, user)
+    if wallet.id != txn.matched_user_id:
+        txn.wallet_user_id = wallet.id
 
-    user.credit_balance += txn.amount
-    txn.balance_after = user.credit_balance
+    wallet.credit_balance += txn.amount
+    txn.balance_after = wallet.credit_balance
     db.add(models.DepositHistory(
-        user_id=user.id,
+        user_id=wallet.id,
         amount=txn.amount,
         deposit_type="BANK_TRANSFER",
         memo="회원 본인 확인 후 충전",
-        balance_after=user.credit_balance,
+        balance_after=wallet.credit_balance,
     ))
     db.commit()
-    db.refresh(user)
+    db.refresh(wallet)
 
     await notify_admins(["deposit_queue", "stats", "deposits", "users"])
     await notify_user(user.id, ["me"])
+    if wallet.id != user.id:
+        await notify_user(wallet.id, ["me"])
     send_push_to_admins(
         db, "충전 완료(셀프)", f"{user.name}님이 {txn.amount:,}원 입금건을 셀프 충전 완료했습니다",
         category="deposit_credited", entity_id=txn.id
@@ -1559,7 +1737,7 @@ async def claim_bank_transaction(
     return schemas.DepositClaimResult(
         success=True,
         message=f"{txn.amount:,}원이 충전되었습니다.",
-        new_balance=user.credit_balance,
+        new_balance=wallet.credit_balance,
     )
 
 # ================= 관리자 - 계좌 입금 (충전함) =================
@@ -1670,23 +1848,29 @@ async def admin_resolve_bank_transaction(
     txn.resolution_memo = req.memo
     txn.resolved_at = datetime.datetime.utcnow()
 
-    user.credit_balance += txn.amount
-    txn.balance_after = user.credit_balance
+    # 가족 구성원이면 대표자 잔액에 충전(services/family.py)
+    wallet = family.lock_wallet(db, user) if user.family_head_id else user
+    if wallet.id != user.id:
+        txn.wallet_user_id = wallet.id
+    wallet.credit_balance += txn.amount
+    txn.balance_after = wallet.credit_balance
     db.add(models.DepositHistory(
-        user_id=user.id,
+        user_id=wallet.id,
         amount=txn.amount,
         deposit_type="BANK_TRANSFER",
         memo=req.memo or "관리자가 회원을 지정해 대신 충전 처리",
         admin_id=admin.id,
-        balance_after=user.credit_balance,
+        balance_after=wallet.credit_balance,
     ))
     db.commit()
     db.refresh(txn)
-    db.refresh(user)
+    db.refresh(wallet)
 
     await notify_admins(["deposit_queue", "stats", "deposits", "users"])
     await notify_user(user.id, ["me"])
-    await run_in_threadpool(send_push_to_user, db, user.id, "충전 완료", f"{txn.amount:,}원이 충전되었습니다 (잔액 {user.credit_balance:,}원)")
+    if wallet.id != user.id:
+        await notify_user(wallet.id, ["me"])
+    await run_in_threadpool(send_push_to_user, db, wallet.id, "충전 완료", f"{txn.amount:,}원이 충전되었습니다 (잔액 {wallet.credit_balance:,}원)")
     return _bank_txn_response(db, txn)
 
 @app.post("/api/admin/bank-transactions/{txn_id}/mark-other", response_model=schemas.BankTransactionResponse)
@@ -1735,7 +1919,8 @@ def _stats_period_for(db: Session, start_utc, user_id: Optional[int] = None):
     from sqlalchemy import func
 
     deposit_query = db.query(func.coalesce(func.sum(models.DepositHistory.amount), 0)).filter(
-        models.DepositHistory.created_at >= start_utc
+        models.DepositHistory.created_at >= start_utc,
+        models.DepositHistory.deposit_type != "FAMILY_TRANSFER",  # 가족 잔액 이동은 충전이 아님
     )
     payment_query = db.query(
         func.coalesce(func.sum(models.PaymentTransaction.amount), 0),
@@ -1746,7 +1931,8 @@ def _stats_period_for(db: Session, start_utc, user_id: Optional[int] = None):
     )
     if user_id is not None:
         deposit_query = deposit_query.filter(models.DepositHistory.user_id == user_id)
-        payment_query = payment_query.filter(models.PaymentTransaction.user_id == user_id)
+        payment_query = payment_query.filter(
+            func.coalesce(models.PaymentTransaction.wallet_user_id, models.PaymentTransaction.user_id) == user_id)
 
     deposit_amount = deposit_query.scalar()
     payment_amount, payment_count = payment_query.first()
@@ -1962,8 +2148,9 @@ def get_my_stats_summary(db: Session = Depends(get_db), user: models.User = Depe
 
     period_starts = _kst_period_starts_utc()
     result = schemas.UserStatsSummaryResponse(
-        today=_stats_period_for(db, period_starts["today"], user_id=user.id),
-        this_month=_stats_period_for(db, period_starts["this_month"], user_id=user.id),
+        # 가족이면 함께 쓰는 잔액(대표자) 기준 - 가족 모두의 충전·결제
+        today=_stats_period_for(db, period_starts["today"], user_id=family.wallet_id(user)),
+        this_month=_stats_period_for(db, period_starts["this_month"], user_id=family.wallet_id(user)),
     )
     stats_cache.set(cache_key, result)
     return result

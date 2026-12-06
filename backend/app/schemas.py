@@ -78,6 +78,10 @@ class UserResponse(UserBase):
     password_set: bool = False  # 앱 비밀번호를 직접 정했는지(#activation) - False면 앱 미활성
     is_admin: bool = False  # 관리자 권한(services/admin_auth.py)
     photo_updated_at: Optional[UTCDatetime] = None  # NULL이면 프로필 사진 없음
+    # 가족(services/family.py) - 구성원이면 대표자 id/이름, wallet_balance는 실제로 쓰는 잔액(대표자 잔액)
+    family_head_id: Optional[int] = None
+    family_head_name: Optional[str] = None
+    wallet_balance: int = 0
     created_at: UTCDatetime
 
     class Config:
@@ -484,3 +488,22 @@ class AdminAuthSettingsUpdate(BaseModel):
 
 class AdminPrivilegeUpdate(BaseModel):
     is_admin: bool
+
+
+# ================= 가족(services/family.py) =================
+class FamilyInviteRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+    birth_date: date
+
+class FamilyVerifyRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=10)
+
+class FamilyApproveRequest(BaseModel):
+    target_user_id: Optional[int] = None
+
+class FamilyRejectRequest(BaseModel):
+    memo: Optional[str] = None
+
+class FamilyLinkRequest(BaseModel):
+    head_id: int
+    member_id: int

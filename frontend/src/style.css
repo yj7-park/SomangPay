@@ -4287,3 +4287,83 @@ body[data-theme="light"] .section-title {
   font-size: 1.1rem;
 }
 
+
+/* 가족(2026-12-06) - 회원 앱 내 정보 "가족" 묶음 + 초대 모달, 관리자 회원 상세 가족 카드 */
+.family-note {
+  margin: 0;
+  padding: 0.7rem 1.1rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.family-note + .user-list-row { border-top: 1px solid var(--border-glass); }
+.family-type-tag,
+.family-pending-tag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  vertical-align: 0.1em;
+  background: var(--surface-1);
+  color: var(--text-muted);
+}
+.family-pending-tag { background: rgba(194, 65, 12, 0.12); color: #c2410c; }
+.family-row-action {
+  margin-left: auto;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--border-glass);
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.family-row-action + .family-row-action { margin-left: 0.3rem; }
+.family-row-muted { color: var(--text-muted); }
+.family-invite-help {
+  margin: 0 0 0.9rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: pre-line;
+}
+.family-invite-input { margin-bottom: 0.6rem; }
+.family-invite-label {
+  display: block;
+  margin: 0.2rem 0 0.3rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.family-invite-error {
+  min-height: 1.2em;
+  margin: 0 0 0.6rem;
+  font-size: 0.82rem;
+  color: var(--accent-danger, #dc2626);
+}
+.admin-family-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0;
+  font-size: 0.9rem;
+}
+.admin-family-row + .admin-family-row { border-top: 1px solid var(--border-glass); }
+.admin-family-row .admin-family-name { flex: 1; min-width: 0; cursor: pointer; }
+.admin-family-role { font-size: 0.75rem; color: var(--text-muted); margin-left: 0.3rem; }
+.admin-family-requests-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1.2rem;
+  border: 0;
+  font: inherit;
+  font-size: 0.95rem;
+  color: #fff;
+  background: var(--admin-pending-bg, #c2410c);
+  cursor: pointer;
+}

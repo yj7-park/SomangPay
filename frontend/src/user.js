@@ -670,9 +670,165 @@ function onLoginSuccess(user) {
   loadMyDeposits();
   loadUserQrCard();
   loadUserStatsSummary();
+  loadMyFamily();
   connectUserWebSocket();
   ensurePushSubscriptionFresh();
   registerPeriodicPushRefresh();
+}
+
+// ============ 가족(2026-12-06, backend services/family.py) ============
+// 대표자 한 명의 잔액을 가족이 함께 쓴다. 대표자(또는 아직 가족이 없는 회원)는 이름 + 생년월일로 초대 →
+// 가족에게 휴대폰이 있으면 그 번호로 인증번호 문자, 대표자가 그 번호를 받아 입력하면 등록. 번호가 없으면 관리자 요청.
+let _familyState = null;
+let _familyInviteId = null;
+
+const FAMILY_TYPE_LABEL = { SENIOR: "시니어", CHILD: "어린이" };
+
+async function loadMyFamily() {
+  try {
+    const res = await authFetch(`${API_BASE}/family/me`);
+    if (!res.ok) return;
+    _familyState = await res.json();
+    renderFamilyBox();
+  } catch (err) {
+    console.error("가족 정보 조회 오류:", err);
+  }
+}
+
+function familyPersonRow(p, extraHtml = "") {
+  const tag = FAMILY_TYPE_LABEL[p.user_type] ? `<span class="family-type-tag">${FAMILY_TYPE_LABEL[p.user_type]}</span>` : "";
+  return `<div class="user-list-row"><span>${escapeHtml(p.name)}${tag}</span>${extraHtml}</div>`;
+}
+
+function renderFamilyBox() {
+  const box = document.getElementById("user-family-box");
+  if (!box || !_familyState) return;
+  const st = _familyState;
+  const me = loggedInUser || {};
+  // 홈 잔액 카드 이름표 - 가족이면 함께 쓰는 잔액이라는 걸 보여준다.
+  const label = document.querySelector("#user-card-box .user-card-label");
+  if (label) {
+    label.innerHTML = st.role === "none"
+      ? `<span id="display-user-name">${escapeHtml(me.name || "")}</span>님의 잔액`
+      : `<span id="display-user-name">${escapeHtml(st.head ? st.head.name : "")}</span>님 가족 잔액`;
+  }
+  let html = "";
+  if (st.role === "member") {
+    html += `<div class="user-list-row"><span>대표자</span><span class="user-list-value">${escapeHtml(st.head.name)}</span></div>`;
+    html += `<p class="family-note">${escapeHtml(st.head.name)}님의 잔액을 가족이 함께 써요. 가족 추가·빼기는 대표자가 할 수 있어요.</p>`;
+    st.members.filter(m => m.id !== me.id).forEach(m => { html += familyPersonRow(m); });
+  } else {
+    if (st.role === "head") {
+      html += `<p class="family-note">내 잔액을 아래 가족이 함께 써요. 가족이 키오스크에서 결제하면 내 잔액에서 빠져요.</p>`;
+      st.members.forEach(m => {
+        html += familyPersonRow(m, `<button type="button" class="family-row-action" onclick="removeFamilyMember(${m.id}, '${escapeHtml(m.name).replace(/'/g, "")}')">빼기</button>`);
+      });
+    } else {
+      html += `<p class="family-note">가족을 초대하면 내 잔액을 가족이 함께 쓸 수 있어요.</p>`;
+    }
+    (st.pending_invites || []).forEach(inv => {
+      const waiting = inv.status === "PENDING_CODE"
+        ? `<button type="button" class="family-row-action" onclick="resumeFamilyInvite(${inv.id})">번호 입력</button>`
+        : `<span class="user-list-value">사무실 확인 중</span>`;
+      html += `<div class="user-list-row"><span>${escapeHtml(inv.name)} <span class="family-pending-tag">대기</span></span>${waiting}<button type="button" class="family-row-action family-row-muted" onclick="cancelFamilyInvite(${inv.id})">취소</button></div>`;
+    });
+    html += `<button type="button" class="user-list-row user-list-button" onclick="openFamilyInvite()"><span>가족 초대</span><span class="user-list-value user-list-chev" aria-hidden="true">›</span></button>`;
+  }
+  box.innerHTML = html;
+}
+
+function openFamilyInvite() {
+  _familyInviteId = null;
+  document.getElementById("family-invite-step-form").style.display = "";
+  document.getElementById("family-invite-step-code").style.display = "none";
+  document.getElementById("family-invite-name").value = "";
+  document.getElementById("family-invite-birth").value = "";
+  document.getElementById("family-invite-error").innerText = "";
+  showModal("family-invite-modal");
+}
+
+function closeFamilyInvite() {
+  hideModal("family-invite-modal");
+  loadMyFamily();
+}
+
+function showFamilyCodeStep(message) {
+  document.getElementById("family-invite-step-form").style.display = "none";
+  document.getElementById("family-invite-step-code").style.display = "";
+  document.getElementById("family-invite-code-msg").innerText = message;
+  document.getElementById("family-invite-code").value = "";
+  document.getElementById("family-invite-code-error").innerText = "";
+  showModal("family-invite-modal");
+}
+
+async function submitFamilyInvite() {
+  const name = document.getElementById("family-invite-name").value.trim();
+  const birth = document.getElementById("family-invite-birth").value;
+  const err = document.getElementById("family-invite-error");
+  if (!name || !birth) { err.innerText = "이름과 생년월일을 모두 적어 주세요."; return; }
+  const btn = document.getElementById("family-invite-submit");
+  btn.disabled = true;
+  try {
+    const res = await authFetch(`${API_BASE}/family/invites`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, birth_date: birth }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { err.innerText = typeof data.detail === "string" ? data.detail : "초대하지 못했어요."; return; }
+    if (data.kind === "code") {
+      _familyInviteId = data.invite_id;
+      showFamilyCodeStep(`${data.target_name}님 휴대폰(${data.phone_masked})으로 인증번호를 보냈어요.\n가족에게 받은 6자리 번호를 입력해 주세요. (10분 안에)`);
+    } else {
+      hideModal("family-invite-modal");
+      await showAlertModal(`${name}님 등록을 교회 사무실에 요청했어요.\n확인 후 등록되면 알려 드릴게요.`, "요청 완료");
+      loadMyFamily();
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function resumeFamilyInvite(inviteId) {
+  const inv = (_familyState && _familyState.pending_invites || []).find(i => i.id === inviteId);
+  _familyInviteId = inviteId;
+  showFamilyCodeStep(`${inv ? inv.name : "가족"}님 휴대폰${inv && inv.target_phone_masked ? `(${inv.target_phone_masked})` : ""}으로 보낸 6자리 인증번호를 입력해 주세요.`);
+}
+
+async function verifyFamilyInvite() {
+  const code = document.getElementById("family-invite-code").value.trim();
+  const err = document.getElementById("family-invite-code-error");
+  if (!code) { err.innerText = "인증번호를 입력해 주세요."; return; }
+  const btn = document.getElementById("family-invite-verify");
+  btn.disabled = true;
+  try {
+    const res = await authFetch(`${API_BASE}/family/invites/${_familyInviteId}/verify`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { err.innerText = typeof data.detail === "string" ? data.detail : "등록하지 못했어요."; return; }
+    _familyState = data;
+    hideModal("family-invite-modal");
+    renderFamilyBox();
+    refreshMyInfo();
+    await showAlertModal("가족으로 등록했어요. 이제 내 잔액을 함께 써요.", "등록 완료");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function cancelFamilyInvite(inviteId) {
+  if (!(await showConfirmModal("이 초대를 취소할까요?"))) return;
+  const res = await authFetch(`${API_BASE}/family/invites/${inviteId}`, { method: "DELETE" });
+  if (res.ok) { _familyState = await res.json(); renderFamilyBox(); }
+}
+
+async function removeFamilyMember(memberId, name) {
+  if (!(await showConfirmModal(`${name}님을 가족에서 뺄까요?\n남은 잔액은 그대로 내 잔액이에요.`))) return;
+  const res = await authFetch(`${API_BASE}/family/members/${memberId}`, { method: "DELETE" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { await showAlertModal(typeof data.detail === "string" ? data.detail : "처리하지 못했어요."); return; }
+  _familyState = data;
+  renderFamilyBox();
 }
 
 // ============ 등록된 QR 카드(있으면) 표시 ============
@@ -1077,9 +1233,11 @@ const userRealtime = createRealtimeClient({
       loadMyDeposits();
       loadUserStatsSummary();
     }
+    if ((data.scopes || []).includes("family")) loadMyFamily();
   },
   onResume: () => {
     refreshMyInfo();
+    loadMyFamily();
     loadMyDeposits();
     loadUserStatsSummary();
     ensurePushSubscriptionFresh();

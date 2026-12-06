@@ -27,7 +27,7 @@
   <script src="/app-env.js"></script>
   <script src="/src/env-badge.js"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261116_2300">
+  <link rel="stylesheet" href="src/style.css?v=20261206_1500">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261116_1500">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -358,6 +358,12 @@
           </div>
         </div>
 
+        <!-- 가족(2026-12-06, user.js renderFamilyBox) - 대표자 잔액을 가족이 함께 쓴다. 대표자만 초대할 수 있다. -->
+        <div class="settings-group-label">가족</div>
+        <div class="glass-container user-list-group" id="user-family-box">
+          <div class="user-list-row"><span class="user-list-value" style="margin-left:0;">불러오는 중…</span></div>
+        </div>
+
         <div class="settings-group-label">설정</div>
         <div class="glass-container user-list-group">
           <div class="user-list-row">
@@ -431,6 +437,35 @@
   </div>
 
   <!-- Generic Confirm Modal (confirm() 대체) -->
+  <!-- 가족 초대(user.js openFamilyInvite) - 1단계 이름·생년월일 → 대상 휴대폰으로 인증번호가 가면 2단계 번호 입력.
+       번호가 없거나 명단에서 못 찾으면 관리자에게 요청이 가고 끝난다. -->
+  <div id="family-invite-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-box-large" style="max-width: 400px;">
+      <h2 style="font-size: 1.3rem; color: var(--text-main); margin-bottom: 0.8rem;">가족 초대</h2>
+      <div id="family-invite-step-form">
+        <p class="family-invite-help">가족의 이름과 생년월일을 적어 주세요. 교회 명단에서 찾아 가족 휴대폰으로 인증번호를 보내요.
+휴대폰이 없는 가족(아이 등)이나 같은 이름·생년월일인 분이 여럿이면 교회 사무실에서 확인 후 등록해 드려요.</p>
+        <input type="text" id="family-invite-name" class="form-control family-invite-input" placeholder="이름" maxlength="50" autocomplete="off">
+        <label class="family-invite-label" for="family-invite-birth">생년월일</label>
+        <input type="date" id="family-invite-birth" class="form-control family-invite-input">
+        <p id="family-invite-error" class="family-invite-error"></p>
+        <div class="modal-footer">
+          <button class="btn-action" style="background: var(--surface-1); color: var(--text-main);" onclick="closeFamilyInvite()">취소</button>
+          <button id="family-invite-submit" class="btn-action btn-primary" onclick="submitFamilyInvite()">다음</button>
+        </div>
+      </div>
+      <div id="family-invite-step-code" style="display: none;">
+        <p id="family-invite-code-msg" class="family-invite-help"></p>
+        <input type="text" id="family-invite-code" class="form-control family-invite-input" placeholder="인증번호 6자리" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+        <p id="family-invite-code-error" class="family-invite-error"></p>
+        <div class="modal-footer">
+          <button class="btn-action" style="background: var(--surface-1); color: var(--text-main);" onclick="closeFamilyInvite()">나중에</button>
+          <button id="family-invite-verify" class="btn-action btn-primary" onclick="verifyFamilyInvite()">등록하기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="generic-confirm-modal" class="modal-overlay" style="display: none;">
     <div class="modal-box-large" style="max-width: 400px;">
       <h2 id="generic-confirm-title" style="font-size: 1.3rem; color: var(--text-main); margin-bottom: 0.8rem;">확인</h2>
@@ -447,7 +482,7 @@
   <script src="src/qrcode-generator.js"></script>
   <script src="src/history-render.js?v=20260831_2306"></script>
   <script src="src/ws-client.js?v=20260904_0500"></script>
-  <script src="src/user.js?v=20261119_1700"></script>
+  <script src="src/user.js?v=20261206_1500"></script>
   <script src="src/pwa-install.js?v=20261119_1700"></script>
   <script src="src/vp-debug.js?v=20261116_1400"></script>
 </body>
