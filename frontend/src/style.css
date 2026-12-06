@@ -4327,15 +4327,28 @@ body[data-theme="light"] .section-title {
   cursor: pointer;
 }
 .family-row-action + .family-row-action { margin-left: 0.3rem; }
-/* 대표자의 구성원 빼기 - 관리자 키오스크 삭제 버튼과 같은 경고 톤(옅은 빨강 바탕 + 진한 빨강 −, 32px 사각) */
+/* 회원 앱 초대 대기 줄의 [번호 입력](남색 채움) / [취소](회색) - 작은 사각 버튼(2026-12-07) */
+body.page-user .family-row-action {
+  height: 30px; min-height: 30px !important; padding: 0 0.85rem !important;
+  display: inline-flex; align-items: center; flex: none;
+  border: 0; border-radius: var(--radius-sm);
+  background: var(--user-card-bg, #2d326e) !important; color: #fff;
+  font-size: 0.8rem; font-weight: 700; white-space: nowrap;
+}
+body.page-user .family-row-action.family-row-muted {
+  background: var(--surface-1) !important; color: var(--text-muted);
+}
+body.page-user .family-row-action + .family-row-action,
+body.page-user .user-list-value + .family-row-action { margin-left: 0.4rem; }
+/* 대표자의 구성원 빼기 - 관리자 키오스크 삭제 버튼과 같은 에러 톤(옅은 빨강 바탕 + 진한 빨강 −, 28px 사각) */
 .family-row-remove {
   margin-left: auto; flex: none;
-  width: 32px; height: 32px; min-height: 32px !important; padding: 0 !important;
+  width: 28px; height: 28px; min-height: 28px !important; padding: 0 !important;
   display: inline-flex; align-items: center; justify-content: center;
   border: 0; border-radius: var(--radius-sm);
   background: var(--accent-danger-glow, rgba(239, 68, 68, 0.15)) !important;
   color: var(--icon-danger, #b91c1c);
-  font: inherit; font-size: 1.25rem; font-weight: 700; line-height: 1;
+  font: inherit; font-size: 1.1rem; font-weight: 700; line-height: 1;
   cursor: pointer;
 }
 .family-row-muted { color: var(--text-muted); }
