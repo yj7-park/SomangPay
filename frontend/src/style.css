@@ -4373,10 +4373,52 @@ body[data-theme="light"] .section-title {
   cursor: pointer;
 }
 
-/* 글자 크기(src/text-size.js) - 앱바 오른쪽 끝 버튼 + 고르기 창(3칸씩 두 줄) */
-.text-scale-btn svg { width: 1.35rem; height: 1.35rem; }
-.text-scale-seg {
-  display: grid !important; grid-template-columns: repeat(3, 1fr); gap: 2px;
-  border-radius: 1.1rem; width: 100%;
+/* 글자 크기(src/text-size.js) - 앱바 오른쪽 끝 "가가" 버튼 + 앱바 바로 아래 슬라이더 창.
+   창은 px로 잡는다(드래그 중 배율이 바뀌어도 막대가 손가락 밑에서 안 움직이게). */
+.text-scale-btn .text-scale-glyph { font-size: 1.15rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1; white-space: nowrap; }
+.text-scale-btn .text-scale-glyph small { font-size: 0.68em; font-weight: 800; margin-right: 0.05em; }
+.text-scale-overlay { position: fixed; inset: 0; z-index: 1190; background: rgba(0, 0, 0, 0.18); display: none; }
+.text-scale-overlay.open { display: block; }
+.text-scale-panel {
+  position: fixed; left: 8px; right: 8px; z-index: 1200; display: none;
+  max-width: 480px; margin: 0 auto; box-sizing: border-box;
+  padding: 14px 18px 12px; border-radius: 0 0 16px 16px;
+  background: var(--bg-card, #fff); color: var(--text-main);
+  border: 1px solid var(--border-glass); border-top: 0;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+  font-size: 15px;
 }
-.text-scale-seg button { min-width: 0; padding-left: 0; padding-right: 0; }
+.text-scale-panel.open { display: block; }
+.text-scale-head { display: flex; align-items: baseline; justify-content: space-between; font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+.text-scale-value { font-size: 17px; color: var(--user-card-bg, #2d326e); }
+body[data-theme="dark"] .text-scale-value { color: #a9b6f0; }
+.text-scale-track { display: flex; align-items: flex-start; gap: 12px; }
+.text-scale-a { font-weight: 800; line-height: 30px; flex-shrink: 0; }
+.text-scale-a.small { font-size: 14px; }
+.text-scale-a.big { font-size: 24px; }
+.text-scale-range-wrap { position: relative; flex: 1; padding-bottom: 20px; }
+.text-scale-range-wrap input[type="range"] {
+  -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 30px; margin: 0;
+  background: transparent; cursor: pointer; --fill: 50%;
+}
+.text-scale-range-wrap input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 3px;
+  background: linear-gradient(to right, var(--user-card-bg, #2d326e) var(--fill), var(--surface-2, #e5e5ea) var(--fill));
+}
+.text-scale-range-wrap input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--surface-2, #e5e5ea); }
+.text-scale-range-wrap input[type="range"]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--user-card-bg, #2d326e); }
+.text-scale-range-wrap input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--user-card-bg, #2d326e); box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+}
+.text-scale-range-wrap input[type="range"]::-moz-range-thumb {
+  width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 3px solid var(--user-card-bg, #2d326e);
+}
+/* 눈금 - 막대 양끝은 손잡이 반지름(13px)만큼 안쪽이라 그만큼 들여서 맞춘다 */
+.text-scale-ticks { position: absolute; left: 13px; right: 13px; top: 24px; height: 18px; pointer-events: none; }
+.text-scale-ticks span {
+  position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--text-muted); padding-top: 6px; line-height: 1;
+}
+.text-scale-ticks span::before {
+  content: ""; position: absolute; left: 50%; top: 0; width: 1px; height: 5px; background: var(--text-muted);
+}

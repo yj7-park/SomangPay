@@ -74,12 +74,13 @@
   (visibilitychange·bfcache pageshow, APK WebView도 onPause/onResume으로 발생) 바로 확인해서 바뀌었으면 **조용히
   새로고침**한다(열린 모달이 있으면 배너만 - 인증번호 보러 문자 앱 다녀온 경우 등). "새 버전이 있습니다" 배너는 화면을 보고
   있는 동안 5분 주기 확인에 걸렸을 때만 뜬다. version-check.js도 `?v=`로 로드하니 고치면 네 HTML의 쿼리를 올릴 것.
-- **글자 크기**(2026-12-07, `src/text-size.js`, 회원·관리자 앱): somang-plus "화면 크기"와 같은 모양 - 앱바 오른쪽 끝 Aa 버튼 →
-  "글자 크기" 창(80/85/90/100/110/120%, 누르면 바로 적용, 설명 문구 없음 - 사용자 결정), 기기 localStorage(`user_text_scale`/
-  `admin_text_scale`). somang-plus는 CSS zoom이지만 여기선 100dvh/vw가 많아 zoom이면 화면 밖으로 넘쳐서 **루트 font-size 배율
-  `--text-scale`**로 한다 - html font-size를 새로 정하는 규칙(각 HTML의 인라인 17px, style.css 태블릿 clamp)은 반드시
-  `* var(--text-scale, 1)`을 곱할 것. 관리자 앱은 updateAdminHeader가 액션을 다시 그린 뒤 `mountTextScaleButton()`.
-  주의: 모달 안 상자에 `role="dialog"`를 달면 style.css `.modal-overlay, [role="dialog"]` 규칙에 걸려 전체 화면 오버레이가 된다.
+- **글자 크기**(2026-12-07, `src/text-size.js`, 회원·관리자 앱): 앱바 오른쪽 끝 "가가" 버튼 → 앱바 바로 아래 붙는 창의 가로 슬라이더
+  (볼륨 막대처럼, 80~120% 5 단위, 눈금 80/90/100/110/120, 움직이면 바로 적용, 설명 문구 없음 - 사용자 결정), 기기 localStorage
+  (`user_text_scale`/`admin_text_scale`, 값은 배율 0.8~1.2). somang-plus/my-cfo는 CSS zoom이지만 여기선 100dvh/vw가 많아 zoom이면
+  화면 밖으로 넘쳐서 **루트 font-size 배율 `--text-scale`**로 한다 - html font-size를 새로 정하는 규칙(각 HTML의 인라인 17px,
+  style.css 태블릿 clamp)은 반드시 `* var(--text-scale, 1)`을 곱할 것. 창은 px 단위(드래그 중 배율이 바뀌어도 막대 고정).
+  관리자 앱은 updateAdminHeader가 액션을 다시 그린 뒤 `mountTextScaleButton()`. 주의: 모달 상자에 `role="dialog"`를 달면 style.css
+  `.modal-overlay, [role="dialog"]` 규칙에 걸려 전체 화면 오버레이가 된다.
 - **버튼 눌림 피드백**(2026-10-25): 시스템 탭 하이라이트(옛 청록 번쩍임)는 style.css 전역
   버튼 규칙에서 `transparent`로 끄고, 실제 피드백은 instagram-theme.css "눌림(:active) 피드백"
   블록(축소 0.97 + inset box-shadow 덮개)이 세 앱 공통으로 맡는다. 축소는 `transform`이 아니라
