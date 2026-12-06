@@ -2078,6 +2078,10 @@ function renderMemberDetail() {
 // ============ 가족(2026-12-06, backend services/family.py) ============
 // 대표자 잔액을 가족이 함께 쓴다. 관리자는 인증 없이 직권으로 묶기/빼기/대표자 바꾸기, 회원이 보낸 요청 승인/거절.
 const FAMILY_TYPE_TAG = { SENIOR: "시니어", CHILD: "어린이" };
+// 2026-12-07 이전 요청에 저장된 옛 문구도 새 문구로 보여준다.
+function familyMemoText(memo) {
+  return (memo || "").replace("휴대폰 번호가 없는 회원", "휴대폰 번호 없음");
+}
 let _detailFamily = null;
 let _familyRequests = [];
 let _familyAddMode = "link";      // link(이 회원 가족에 추가) | approve(요청 승인할 회원 고르기)
@@ -2110,7 +2114,7 @@ async function renderDetailFamily() {
   (f.pending_invites || []).forEach(inv => {
     const st = inv.status === "PENDING_CODE" ? "인증번호 대기" : "관리자 확인 요청";
     html += `<div class="admin-family-row"><span class="admin-family-name">${escapeHtml(inv.name)} <span class="family-pending-tag">${st}</span>
-      <span class="admin-family-role">${escapeHtml(inv.birth_date || "")}${inv.memo ? " · " + escapeHtml(inv.memo) : ""}</span></span>
+      <span class="admin-family-role">${escapeHtml(inv.birth_date || "")}${inv.memo ? " · " + escapeHtml(familyMemoText(inv.memo)) : ""}</span></span>
       <button type="button" class="family-row-action" onclick="openFamilyApprove(${inv.id})">승인</button>
       <button type="button" class="family-row-action family-row-muted" onclick="adminFamilyReject(${inv.id})">거절</button></div>`;
   });
@@ -2237,7 +2241,7 @@ function renderFamilyRequestsList() {
     <div class="admin-family-row" style="align-items: flex-start;">
       <span class="admin-family-name">
         <b>${escapeHtml(r.name)}</b> <span class="admin-family-role">${escapeHtml(r.birth_date || "")}</span>
-        <div class="admin-family-role" style="margin: 0.15rem 0 0;">요청: ${escapeHtml(r.head_name || "")} · ${escapeHtml(r.memo || "")}${r.target_name ? ` · 대상 ${escapeHtml(r.target_name)}` : ""}</div>
+        <div class="admin-family-role" style="margin: 0.15rem 0 0;">요청: ${escapeHtml(r.head_name || "")} · ${escapeHtml(familyMemoText(r.memo))}</div>
       </span>
       <button type="button" class="family-row-action" onclick="openFamilyApprove(${r.id})">승인</button>
       <button type="button" class="family-row-action family-row-muted" onclick="adminFamilyReject(${r.id})">거절</button>

@@ -311,7 +311,7 @@ def create_invite(db: Session, head: models.User, name: str, birth_date: Optiona
     if existing:
         return existing, "admin"
     if target is not None:
-        memo = "휴대폰 번호가 없는 회원"
+        memo = "휴대폰 번호 없음"
     else:
         memo = f"같은 이름·생년월일 회원이 {len(targets)}명 ({', '.join(u.name for u in targets)})"
     inv = models.FamilyInvite(head_id=head.id, target_user_id=target.id if target else None, name=name,
