@@ -435,6 +435,9 @@
   바로 쓴 입금이라 **나중에 활성화해도 되살리지 않는다**(사용자 결정). `deposit_matcher.park_inactive_deposits`
   가 미처리(PENDING/ERROR) 건을 INACTIVE로 옮기는데, 백엔드 기동 때(전체), 회원을 비활성으로 바꿀 때
   (그 회원), 명단 일괄 등록 때 돈다 - "본인 입금 아님"으로 돌아온 ERROR는 제외. 정지 회원 입금은 ERROR.
+- **입금 감지는 문자만(2026-12-06)**: 감지 기기가 같은 입금을 문자(SMS_NATIVE_)와 은행 앱 알림(PUSH_NATIVE_)으로 거의 동시에
+  받아 기기 안 중복 검사를 둘 다 통과 → 두 건 등록 → 회원이 둘 다 충전해 이중 충전됐다. 사용자 결정으로 서버
+  (`admin_add_bank_transaction`)가 `PUSH`로 시작하는 등록을 409로 거절한다(기기 로그엔 "등록 실패 (HTTP 409)").
 - **입금자명 매칭 규칙**(`deposit_matcher.find_depositor_match`/`name_matches`, admin.js
   `bestDepositCandidate`도 같은 기준): 회원 이름이 입금자명과 같거나 **입금자명 + 동명이인 꼬리 한 글자
   (A~Z)**인 회원이 상태와 상관없이 **딱 한 명**이면 그 회원(활성=PENDING, 비활성=INACTIVE, 정지=ERROR).
