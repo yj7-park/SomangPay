@@ -1077,11 +1077,26 @@ function pushStepTimeout(promise, ms, label) {
   ]).finally(() => clearTimeout(timer));
 }
 
+// 켜기/끄기 중 어느 단계인지 상태 줄에 보여 준다(2026-12-08, 삼성 인터넷에서 "처리 중…"에 멈춤 재제보 - 서버엔 요청이 안 옴).
+let _pushStepVisible = false;
+function setPushStep(text) {
+  if (!_pushStepVisible) return;
+  const status = document.getElementById("u-push-status");
+  if (status) status.innerText = text;
+}
+function isSamsungInternet() { return /SamsungBrowser/i.test(navigator.userAgent); }
+const SAMSUNG_PUSH_HELP = "\n\n삼성 인터넷에서는 알림이 잘 안 켜지는 경우가 있어요.\n" +
+  "① 휴대폰 설정 → 애플리케이션 → 삼성 인터넷 → 알림 허용\n" +
+  "② 삼성 인터넷 → 설정 → 사이트 및 다운로드 → 알림에서 소망페이 허용\n" +
+  "그래도 안 되면 Chrome에서 소망페이를 열어 앱을 설치해 주세요.";
+
 async function getPushRegistration() {
   let reg = null;
+  setPushStep("서비스워커 확인 중…");
   try { reg = await pushStepTimeout(navigator.serviceWorker.getRegistration("/user"), 5000, "서비스워커 조회 응답 없음"); } catch (e) { /* 아래에서 등록 */ }
   if (!reg) {
     // 처음 열 때 load 이벤트 등록이 실패/누락됐을 수 있어 여기서 다시 등록한다.
+    setPushStep("서비스워커 등록 중…");
     await pushStepTimeout(navigator.serviceWorker.register("/sw.js", { scope: "/user" }), 10000, "서비스워커 등록 응답 없음");
   }
   return pushStepTimeout(navigator.serviceWorker.ready, 10000, "서비스워커 준비 응답 없음");
@@ -1142,6 +1157,7 @@ async function togglePushNotifications() {
   const status = document.getElementById("u-push-status");
   if (btn) btn.disabled = true;
   if (status) status.innerText = "처리 중…";
+  _pushStepVisible = true;
   try {
     const sub = await getCurrentPushSubscription();
     if (sub) {
@@ -1153,8 +1169,9 @@ async function togglePushNotifications() {
     // subscribeToPush/unsubscribeFromPush 내부에서 이미 처리 못한 예기치 못한 예외 방지용 - 여기서
     // 놓치면 버튼이 "처리 중..."에 멈춘 채로 남아 클릭해도 아무 반응 없는 것처럼 보이게 된다.
     console.error("푸시 알림 토글 오류:", err);
-    await showAlertModal(`푸시 알림 처리 중 오류가 발생했습니다.\n(${err && err.message ? err.message : err})`);
+    await showAlertModal(`푸시 알림 처리 중 오류가 발생했습니다.\n(${err && err.message ? err.message : err})` + (isSamsungInternet() ? SAMSUNG_PUSH_HELP : ""));
   }
+  _pushStepVisible = false;
   refreshPushButtonUI();
 }
 
@@ -1166,30 +1183,35 @@ async function subscribeToPush() {
   // 브라우저에서 이미 한 번 "차단"을 눌렀으면 requestPermission()이 브라우저 UI 없이 조용히
   // "denied"만 반환한다 - 이 경우를 구분해서 안내해야 사용자가 "눌러도 반응 없음"으로 오해하지 않는다.
   if (Notification.permission === "denied") {
-    await showAlertModal("알림이 차단되어 있습니다. 브라우저 주소창 왼쪽 아이콘(사이트 설정)에서 알림 권한을 허용으로 바꾼 뒤 다시 시도해주세요.");
+    await showAlertModal(isSamsungInternet() ? "알림이 차단되어 있어요." + SAMSUNG_PUSH_HELP : "알림이 차단되어 있습니다. 브라우저 주소창 왼쪽 아이콘(사이트 설정)에서 알림 권한을 허용으로 바꾼 뒤 다시 시도해주세요.");
     return;
   }
   try {
     let permission;
     try {
-      permission = await pushStepTimeout(Notification.requestPermission(), 60000, "알림 권한 창 응답 없음");
+      setPushStep("알림 권한 묻는 중…");
+      permission = await pushStepTimeout(Notification.requestPermission(), 30000, "알림 권한 창 응답 없음");
     } catch (e) {
-      await showAlertModal("알림 권한 창이 뜨지 않았어요.\n휴대폰 설정 → 애플리케이션 → 사용 중인 브라우저(삼성 인터넷/Chrome) → 알림을 허용한 뒤 다시 켜 주세요.");
+      await showAlertModal(isSamsungInternet() ? "알림 권한 창이 뜨지 않았어요." + SAMSUNG_PUSH_HELP
+        : "알림 권한 창이 뜨지 않았어요.\n휴대폰 설정 → 애플리케이션 → 사용 중인 브라우저(Chrome) → 알림을 허용한 뒤 다시 켜 주세요.");
       return;
     }
     if (permission !== "granted") {
-      await showAlertModal("알림 권한이 허용되지 않았습니다. 다시 켜기를 눌러 권한을 허용해주세요.");
+      await showAlertModal("알림 권한이 허용되지 않았습니다. 다시 켜기를 눌러 권한을 허용해주세요." + (isSamsungInternet() && permission === "denied" ? SAMSUNG_PUSH_HELP : ""));
       return;
     }
+    setPushStep("서버 연결 중…");
     const keyRes = await pushStepTimeout(fetch(`${API_BASE}/push/vapid-public-key`), 15000, "서버 응답 없음(공개키)");
     if (!keyRes.ok) throw new Error(`vapid-public-key ${keyRes.status}`);
     const { publicKey } = await keyRes.json();
     if (!publicKey) throw new Error("서버에 VAPID 공개키가 설정되어 있지 않습니다.");
     const reg = await getPushRegistration();
+    setPushStep("알림 서비스 등록 중…");
     const sub = await pushStepTimeout(reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(publicKey),
     }), 20000, "푸시 서비스 응답 없음");
+    setPushStep("서버에 저장 중…");
     const subJson = sub.toJSON();
     const res = await pushStepTimeout(authFetch(`${API_BASE}/push/subscribe`, {
       method: "POST",
@@ -1200,7 +1222,7 @@ async function subscribeToPush() {
     localStorage.setItem(USER_PUSH_ENABLED_KEY, "true");
   } catch (err) {
     console.error("푸시 구독 오류:", err);
-    await showAlertModal(`푸시 알림 등록에 실패했습니다.\n(${err && err.message ? err.message : err})`);
+    await showAlertModal(`푸시 알림 등록에 실패했습니다.\n(${err && err.message ? err.message : err})` + (isSamsungInternet() ? SAMSUNG_PUSH_HELP : ""));
   }
 }
 
