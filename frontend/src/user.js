@@ -741,7 +741,7 @@ function renderFamilyBox() {
     (st.pending_invites || []).forEach(inv => {
       const waiting = inv.status === "PENDING_CODE"
         ? `<button type="button" class="family-row-action" onclick="resumeFamilyInvite(${inv.id})">번호 입력</button>`
-        : `<span class="user-list-value">사무실 확인 중</span>`;
+        : `<span class="user-list-value">관리자 확인 중</span>`;
       html += `<div class="user-list-row"><span>${escapeHtml(inv.name)} <span class="family-pending-tag">대기</span></span>${waiting}<button type="button" class="family-row-action family-row-muted" onclick="cancelFamilyInvite(${inv.id})">취소</button></div>`;
     });
     html += `<button type="button" class="user-list-row user-list-button" onclick="openFamilyInvite()"><span>가족 초대</span><span class="user-list-value user-list-chev" aria-hidden="true">›</span></button>`;
@@ -792,7 +792,7 @@ async function submitFamilyInvite() {
       showFamilyCodeStep(`${data.target_name}님 휴대폰(${data.phone_masked})으로 인증번호를 보냈어요.\n가족에게 받은 6자리 번호를 입력해 주세요. (10분 안에)`);
     } else {
       hideModal("family-invite-modal");
-      await showAlertModal(`${name}님 등록을 교회 사무실에 요청했어요.\n확인 후 등록되면 알려 드릴게요.`, "요청 완료");
+      await showAlertModal(`${name}님 등록 요청을 관리자에게 보냈어요.\n관리자가 확인해 승인하면 가족으로 등록돼요.`, "요청 완료");
       loadMyFamily();
     }
   } finally {
