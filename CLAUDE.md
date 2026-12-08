@@ -247,6 +247,10 @@
   삼성 인터넷 안내에도 "Chrome으로 열기" 버튼. 주소에 `?chrome=1`을 붙이면(설치 안내 QR용) 안드로이드에서 진짜 Chrome이 아닌 곳에서
   열릴 때 자동으로 Chrome으로 넘기고, Chrome에선 표시만 지운다(`pwa-install.js handleChromeParam`). Chrome이 없으면 fallback으로
   지금 브라우저에서 그대로 열린다(반복 없음).
+- **삼성 인터넷 → Chrome(2026-12-08)**: 삼성 인터넷으로 설치한 앱은 알림 권한 창을 못 띄우고 `requestPermission`·`pushManager.subscribe`
+  둘 다 응답이 없다(실기기, 서버엔 push 요청이 안 옴). 그래서 안드로이드에서 진짜 Chrome이 아니면 **설치 버튼이 바로 Chrome을 연다**
+  (`startPwaInstall` 맨 앞, Chrome이 없을 때만 "여기서 설치하기"로 브라우저별 안내), 삼성 인터넷 앱에서 알림 스위치를 누르면 (권한이 이미
+  허용된 경우가 아니면) 기다리지 않고 "Chrome으로 열기" 확인 창(`window.openSomangInChrome`). 푸시 켜기는 단계를 상태 줄에 보여 준다(`setPushStep`).
 - **푸시 켜기 단계별 시간 제한(2026-11-19)**: 삼성 인터넷 PWA에서 "처리 중…"에 멈춤 제보 - 서비스워커 ready/권한 요청/
   pushManager.subscribe 중 하나가 응답 안 하면 무한 대기였다. `user.js pushStepTimeout`/`getPushRegistration`(등록 없으면 다시
   register)로 단계마다 끊고 상태 줄·알림에 어느 단계인지("서비스워커 준비 응답 없음", "푸시 서비스 응답 없음" 등) 띄운다.

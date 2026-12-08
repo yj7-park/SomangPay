@@ -174,6 +174,18 @@
   };
 
   window.startPwaInstall = async function (skipInstalledCheck) {
+    // 안드로이드에서 진짜 Chrome이 아니면(삼성 인터넷, 카카오톡 등 앱 안 브라우저, 다른 브라우저) 설치 버튼이 바로 Chrome으로
+    // 연다(2026-12-08 사용자 요청) - 삼성 인터넷으로 설치한 앱은 알림 권한 창을 못 띄워 푸시를 못 켰다(실기기 확인).
+    // Chrome이 없으면 browser_fallback_url로 지금 브라우저에서 다시 열리니, 그땐 아래 브라우저별 안내로 간다.
+    if (isAndroid && !isRealChrome && !skipInstalledCheck) {
+      openInChrome();
+      showGuide("Chrome에서 설치해 주세요", [
+        `<strong>Chrome</strong>이 열리면 거기서 다시 <strong>앱 설치</strong>를 눌러 주세요.`,
+        "Chrome으로 설치해야 알림을 받을 수 있어요.",
+        "Chrome이 없거나 열리지 않으면 아래 <strong>여기서 설치하기</strong>를 눌러 주세요.",
+      ], { label: "여기서 설치하기", onClick: () => { hideGuide(); window.startPwaInstall(true); } });
+      return;
+    }
     if (!deferredPrompt && knownInstalled && !skipInstalledCheck) {
       showGuide("이미 설치돼 있어요", [
         `홈 화면이나 앱 목록에서 <strong>${APP_NAME}</strong> 아이콘을 찾아 열어 주세요.`,
