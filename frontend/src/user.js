@@ -1194,6 +1194,15 @@ async function subscribeToPush() {
   }
   // 브라우저에서 이미 한 번 "차단"을 눌렀으면 requestPermission()이 브라우저 UI 없이 조용히
   // "denied"만 반환한다 - 이 경우를 구분해서 안내해야 사용자가 "눌러도 반응 없음"으로 오해하지 않는다.
+  // 삼성 인터넷으로 설치한 앱은 알림 권한 창을 못 띄우고 구독도 응답이 없다(2026-12-08 실기기 - 권한 요청·subscribe 둘 다
+  // 무응답). 기다리게 하지 말고 바로 Chrome으로 열어 거기서 켜게 한다(이미 허용돼 있으면 그대로 시도).
+  if (isSamsungInternet() && window.Notification && Notification.permission !== "granted" && window.openSomangInChrome) {
+    const go = await showConfirmModal(
+      "삼성 인터넷 앱에서는 알림을 켤 수 없어요.\nChrome으로 열어서 알림을 켤까요?\n\nChrome에서 로그인한 뒤 '홈 화면에 앱 설치'로 설치하면 그 앱으로 알림을 받아요.",
+      "Chrome으로 열기");
+    if (go) window.openSomangInChrome();
+    return;
+  }
   if (Notification.permission === "denied") {
     await showAlertModal(isSamsungInternet() ? "알림이 차단되어 있어요." + SAMSUNG_PUSH_HELP : "알림이 차단되어 있습니다. 브라우저 주소창 왼쪽 아이콘(사이트 설정)에서 알림 권한을 허용으로 바꾼 뒤 다시 시도해주세요.");
     return;

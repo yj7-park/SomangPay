@@ -269,6 +269,8 @@
   };
 
   window.hidePwaGuide = hideGuide;
+  // 회원 앱: 삼성 인터넷 앱에서 알림을 못 켤 때 Chrome으로 넘긴다(user.js subscribeToPush).
+  window.openSomangInChrome = openInChrome;
 
   // 삼성 인터넷으로 설치한 PWA는 상태바/내비게이션 바 밑까지 그리면서 env(safe-area-inset-*)를 0으로 준다
   // (2026-11-16 실기기 진단: standalone, inner 411x891 @2.625 = 화면 전체, safe-area 0). 그때만 여백을 직접 준다 -
