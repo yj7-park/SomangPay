@@ -1175,6 +1175,18 @@ async function togglePushNotifications() {
   refreshPushButtonUI();
 }
 
+// 콜백형/프라미스형 둘 다 받는다(일부 삼성 인터넷은 한쪽만 응답).
+function requestNotificationPermission() {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = (v) => { if (!done) { done = true; resolve(v); } };
+    try {
+      const p = Notification.requestPermission(fin);
+      if (p && typeof p.then === "function") p.then(fin, () => fin(Notification.permission));
+    } catch (e) { fin(Notification.permission); }
+  });
+}
+
 async function subscribeToPush() {
   if (!pushSupported()) {
     await showAlertModal("이 브라우저는 푸시 알림을 지원하지 않습니다.");
@@ -1190,13 +1202,13 @@ async function subscribeToPush() {
     let permission;
     try {
       setPushStep("알림 권한 묻는 중…");
-      permission = await pushStepTimeout(Notification.requestPermission(), 30000, "알림 권한 창 응답 없음");
+      permission = await pushStepTimeout(requestNotificationPermission(), 15000, "알림 권한 창 응답 없음");
     } catch (e) {
-      await showAlertModal(isSamsungInternet() ? "알림 권한 창이 뜨지 않았어요." + SAMSUNG_PUSH_HELP
-        : "알림 권한 창이 뜨지 않았어요.\n휴대폰 설정 → 애플리케이션 → 사용 중인 브라우저(Chrome) → 알림을 허용한 뒤 다시 켜 주세요.");
-      return;
+      // 삼성 인터넷 PWA는 권한 창을 안 띄우고 응답도 안 하는 경우가 있다(2026-12-08 실기기). 권한 요청 없이
+      // pushManager.subscribe를 바로 불러 본다 - 그쪽이 권한 창을 띄우거나(이미 허용이면) 바로 구독된다.
+      permission = "timeout";
     }
-    if (permission !== "granted") {
+    if (permission !== "granted" && permission !== "timeout") {
       await showAlertModal("알림 권한이 허용되지 않았습니다. 다시 켜기를 눌러 권한을 허용해주세요." + (isSamsungInternet() && permission === "denied" ? SAMSUNG_PUSH_HELP : ""));
       return;
     }
@@ -1206,11 +1218,14 @@ async function subscribeToPush() {
     const { publicKey } = await keyRes.json();
     if (!publicKey) throw new Error("서버에 VAPID 공개키가 설정되어 있지 않습니다.");
     const reg = await getPushRegistration();
-    setPushStep("알림 서비스 등록 중…");
+    setPushStep(permission === "timeout" ? "권한 창 없이 다시 시도 중…" : "알림 서비스 등록 중…");
     const sub = await pushStepTimeout(reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(publicKey),
-    }), 20000, "푸시 서비스 응답 없음");
+    }), 20000, "푸시 서비스 응답 없음").catch(async (e) => {
+      if (permission !== "timeout") throw e;
+      throw new Error(`알림 권한 창이 뜨지 않았어요 - ${e && e.message ? e.message : e}`);
+    });
     setPushStep("서버에 저장 중…");
     const subJson = sub.toJSON();
     const res = await pushStepTimeout(authFetch(`${API_BASE}/push/subscribe`, {
