@@ -800,6 +800,8 @@ function completeAdminLogin(token) {
   initAdminDashboard();
   syncAdminTokenToNative();
   checkNativeNotificationDeepLink();
+  // 이 기기에서 처음 로그인하면 관리자 편 가이드 영상 화면을 한 번 띄운다(src/guide-help.js)
+  if (window.maybeShowGuideOnFirstLogin) maybeShowGuideOnFirstLogin();
 }
 
 async function submitAdminAccountLogin(btn) {
@@ -997,6 +999,7 @@ function updateAdminHeader(viewName) {
     ).join("");
     hydrateIconPlaceholders(actionsEl);
     if (window.mountTextScaleButton) mountTextScaleButton(); // 글자 크기 버튼은 늘 맨 오른쪽(src/text-size.js)
+    if (window.mountGuideHelpButton) mountGuideHelpButton(); // 그 왼쪽에 도움말(물음표) 버튼(src/guide-help.js)
   }
 }
 

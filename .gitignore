@@ -4,3 +4,6 @@ __pycache__/
 
 # 관리자 PIN / 세션 서명키 등 실제 비밀값 - 절대 커밋 금지 (docker-compose.yml이 자동으로 읽음)
 .env
+
+# 가이드 영상 장별 재생기(약 34MB, ~/somangpay-guide gen_embed.py로 생성) - git엔 안 넣고 deploy.sh가 작업 폴더 그대로 올린다
+frontend/guide-video/

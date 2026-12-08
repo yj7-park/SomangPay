@@ -1,11 +1,13 @@
-// 도움말 · 가이드 영상(2026-12-08) - 회원 앱.
+// 도움말 · 가이드 영상(2026-12-08) - 회원 앱·관리자 앱 공용(관리자 앱은 관리자 편 영상).
 // 앱바 오른쪽 "가가"(글자 크기) 버튼 왼쪽에 물음표 버튼 → 글자 크기 창처럼 앱바 바로 아래 붙는 창 → "가이드 영상".
 // 영상은 mp4가 아니라 ~/somangpay-guide 모션그래픽을 그대로 재생하는 페이지(frontend/guide-video/player.html)를 iframe으로
 // 띄우고, 장(chapter) 목록(guide-video/chapters.json)에서 골라 그 장만 본다. 첫 로그인(이 기기에서 처음, localStorage
 // user_guide_seen) 때는 같은 영상 화면을 한 번 자동으로 띄운다(user.js onLoginSuccess → maybeShowGuideOnFirstLogin).
 (function () {
-  var SEEN_KEY = "user_guide_seen";
-  var BASE = "guide-video/";
+  // 회원 앱: 기본값. 관리자 앱: <script data-base="guide-video/admin/" data-seen-key="admin_guide_seen">
+  var script = document.currentScript;
+  var SEEN_KEY = (script && script.dataset.seenKey) || "user_guide_seen";
+  var BASE = (script && script.dataset.base) || "guide-video/";
   var ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4"/><circle cx="12" cy="17.3" r="0.6" fill="currentColor"/></svg>';
 
   // ---------- 물음표 창 ----------

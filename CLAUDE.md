@@ -258,11 +258,16 @@
 - 회원 앱 라이트 모드 본문 글자는 `#262626`(거의 검정) 대신 회색 섞인 차콜 `#383a45`
   (사용자 피드백 "너무 검은색"). `<body class="page-user">` 스코프로 `--text-main`만 덮어써서
   관리자/키오스크는 그대로(instagram-theme.css의 `body.page-user` 블록).
-- **도움말 · 가이드 영상(2026-12-08, `src/guide-help.js`, 회원 앱)**: 앱바 "가가" 왼쪽 물음표 버튼 → 글자 크기 창과 같은 모양의 창 →
+- **도움말 · 가이드 영상(2026-12-08, `src/guide-help.js`, 회원·관리자 앱)**: 앱바 "가가" 왼쪽 물음표 버튼 → 글자 크기 창과 같은 모양의 창 →
   "가이드 영상 보기" → 전체 화면 영상 화면(위 재생기 iframe + 아래 장 목록). 이 기기에서 처음 로그인하면(localStorage
   `user_guide_seen` 없음) 한 번 자동으로 뜬다. 재생기는 mp4가 아니라 모션그래픽 그대로 - `frontend/guide-video/`
   (`player.html?ch=<id>`, `chapters.json`, `audio/member.mp3`, `clips/*.mp4`)는 ~/somangpay-guide에서
-  `python3 gen_embed.py member ~/somangpay/frontend/guide-video --fonts /src/fonts/`로 만든다(대본을 고치면 다시 돌릴 것).
+  `python3 gen_embed.py member ~/somangpay/frontend/guide-video --fonts /src/fonts/`, 관리자 편은
+  `python3 gen_embed.py admin ~/somangpay/frontend/guide-video/admin --fonts /src/fonts/`로 만든다(대본을 고치면 다시 돌릴 것).
+  **이 폴더는 .gitignore**(바이너리 약 34MB, 고칠 때마다 덮어씀 - 사용자 결정) - deploy.sh가 작업 폴더를 그대로 올리므로
+  배포하는 머신에 이 폴더가 있어야 한다(없으면 위 명령으로 먼저 생성). 앱 안 영상에서는 마무리 장면을 뺐다(사용자 요청).
+  관리자 앱은 같은 guide-help.js를 `data-base="guide-video/admin/" data-seen-key="admin_guide_seen"`으로 로드하고,
+  updateAdminHeader가 `mountGuideHelpButton()`, completeAdminLogin이 첫 로그인 표시를 부른다.
   dev의 `/guide/`는 가이드 미리보기 서버(basic auth)라 경로를 `/guide-video/`로 했다. sw.js는 `/guide-video/`를 거치지 않는다
   (Range 206). 영상 화면을 열 때 재생기를 미리 띄워 장을 누르면 `guidePlayChapter(id)`로 바로 재생(자동재생 제한 회피).
   Playwright 크로미움은 H.264를 못 트니 테스트할 땐 `--webm`으로 따로 만든 사본을 쓸 것.
