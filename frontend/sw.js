@@ -50,6 +50,10 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") {
     return;
   }
+  // 가이드 영상(장별 재생기)은 mp4/mp3 Range(206) 요청이라 캐시에 넣지 않고 서비스워커를 거치지 않는다
+  if (new URL(event.request.url).pathname.startsWith("/guide-video/")) {
+    return;
+  }
 
   event.respondWith(
     fetch(event.request)

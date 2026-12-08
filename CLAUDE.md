@@ -258,6 +258,14 @@
 - 회원 앱 라이트 모드 본문 글자는 `#262626`(거의 검정) 대신 회색 섞인 차콜 `#383a45`
   (사용자 피드백 "너무 검은색"). `<body class="page-user">` 스코프로 `--text-main`만 덮어써서
   관리자/키오스크는 그대로(instagram-theme.css의 `body.page-user` 블록).
+- **도움말 · 가이드 영상(2026-12-08, `src/guide-help.js`, 회원 앱)**: 앱바 "가가" 왼쪽 물음표 버튼 → 글자 크기 창과 같은 모양의 창 →
+  "가이드 영상 보기" → 전체 화면 영상 화면(위 재생기 iframe + 아래 장 목록). 이 기기에서 처음 로그인하면(localStorage
+  `user_guide_seen` 없음) 한 번 자동으로 뜬다. 재생기는 mp4가 아니라 모션그래픽 그대로 - `frontend/guide-video/`
+  (`player.html?ch=<id>`, `chapters.json`, `audio/member.mp3`, `clips/*.mp4`)는 ~/somangpay-guide에서
+  `python3 gen_embed.py member ~/somangpay/frontend/guide-video --fonts /src/fonts/`로 만든다(대본을 고치면 다시 돌릴 것).
+  dev의 `/guide/`는 가이드 미리보기 서버(basic auth)라 경로를 `/guide-video/`로 했다. sw.js는 `/guide-video/`를 거치지 않는다
+  (Range 206). 영상 화면을 열 때 재생기를 미리 띄워 장을 누르면 `guidePlayChapter(id)`로 바로 재생(자동재생 제한 회피).
+  Playwright 크로미움은 H.264를 못 트니 테스트할 땐 `--webm`으로 따로 만든 사본을 쓸 것.
 - **버튼은 남색으로 통일(2026-12-07)**: 회원/관리자 앱은 `body.page-user/page-admin`에 `--btn-accent`(= `--user-card-bg` #2d326e)를
   두고 instagram-theme.css 기본 버튼·`.btn-primary`·필터 칩·세그먼트 선택이 그걸 쓴다(키오스크는 변수 없음 → 그대로). 링크·토글·
   아이콘 같은 버튼 아닌 액센트는 그대로 연보라. 새 버튼도 `var(--btn-accent, var(--accent-cyan))`.

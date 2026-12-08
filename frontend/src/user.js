@@ -676,6 +676,8 @@ function onLoginSuccess(user) {
   connectUserWebSocket();
   ensurePushSubscriptionFresh();
   registerPeriodicPushRefresh();
+  // 이 기기에서 처음 로그인하면 가이드 영상 화면을 한 번 띄운다(src/guide-help.js)
+  if (window.maybeShowGuideOnFirstLogin) maybeShowGuideOnFirstLogin();
 }
 
 // ============ 가족(2026-12-06, backend services/family.py) ============
