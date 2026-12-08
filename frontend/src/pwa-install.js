@@ -4,7 +4,11 @@
 // 아이폰(자동 설치 창이 없어 공유 → 홈 화면에 추가를 직접 해야 함), 삼성 인터넷/크롬에서 메뉴를 못 찾는 경우.
 // 그래서 버튼 하나로: 설치 창을 띄울 수 있으면 바로 띄우고, 아니면 지금 환경에 맞는 방법(외부 브라우저로 열기,
 // 메뉴 위치)을 안내한다. 이미 설치된 앱(standalone)이나 회원 APK 안에서는 버튼을 숨긴다.
+// 관리자 앱도 같은 파일을 쓴다(2026-12-08): <script data-app-path="/admin" data-app-name="소망페이 관리자"
+// data-installed-key="somang_admin_pwa_installed">. 안내 문구의 앱 이름·설치 주소·"설치됨" 기록이 앱별로 갈린다.
 (function () {
+  const cfg = (document.currentScript && document.currentScript.dataset) || {};
+  const APP_NAME = cfg.appName || "소망페이";
   const ua = navigator.userAgent || "";
   const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const isAndroid = /Android/i.test(ua);
@@ -14,13 +18,13 @@
   // 진짜 Chrome인지 - 삼성 인터넷/엣지/웨일 등도 UA에 "Chrome/"이 들어 있다.
   const isRealChrome = isAndroid && /Chrome\/\d+/.test(ua) && !isInApp &&
     !/SamsungBrowser|EdgA|OPR\/|YaBrowser|Whale|DuckDuckGo|Firefox|Vivaldi|MiuiBrowser|HuaweiBrowser/i.test(ua);
-  const installUrl = location.origin + "/user";
+  const installUrl = location.origin + (cfg.appPath || "/user");
 
   let deferredPrompt = null;
   // 이미 설치했는지 - 크롬 getInstalledRelatedApps(manifest related_applications) 또는 이 기기에서 설치된 앱으로
   // 한 번이라도 열렸던 기록(같은 출처라 브라우저 탭과 저장소를 같이 쓴다). 크롬이 설치 창 신호
   // (beforeinstallprompt)를 보내면 설치 안 된 것이라 기록을 지운다.
-  const INSTALLED_KEY = "somang_pwa_installed";
+  const INSTALLED_KEY = cfg.installedKey || "somang_pwa_installed";
   let knownInstalled = false;
   function storeInstalled(v) {
     try { v ? localStorage.setItem(INSTALLED_KEY, "1") : localStorage.removeItem(INSTALLED_KEY); } catch (e) { /* 저장 불가 */ }
@@ -65,7 +69,7 @@
     installFlow = "done";
     const titleEl = document.getElementById("generic-alert-title");
     const modal = document.getElementById("generic-alert-modal");
-    const msg = "홈 화면의 소망페이로 열어 주세요.";
+    const msg = `홈 화면의 ${APP_NAME}로 열어 주세요.`;
     if (titleEl && titleEl.innerText === INSTALL_START_TITLE && modal && modal.style.display !== "none") {
       titleEl.innerText = "설치 완료";
       document.getElementById("generic-alert-message").innerText = msg;
@@ -96,7 +100,7 @@
     if (installFlow !== "idle") return;
     installFlow = "installing";
     if (typeof showAlertModal === "function") {
-      showAlertModal("잠시 후 홈 화면에 소망페이가 생겨요.", INSTALL_START_TITLE);
+      showAlertModal(`잠시 후 홈 화면에 ${APP_NAME}가 생겨요.`, INSTALL_START_TITLE);
     }
     watchInstallFinish();
   });
@@ -172,7 +176,7 @@
   window.startPwaInstall = async function (skipInstalledCheck) {
     if (!deferredPrompt && knownInstalled && !skipInstalledCheck) {
       showGuide("이미 설치돼 있어요", [
-        "홈 화면이나 앱 목록에서 <strong>소망페이</strong> 아이콘을 찾아 열어 주세요.",
+        `홈 화면이나 앱 목록에서 <strong>${APP_NAME}</strong> 아이콘을 찾아 열어 주세요.`,
         "앱을 지웠다면 아래 <strong>다시 설치하기</strong>를 눌러 주세요.",
       ], { label: "다시 설치하기", onClick: () => { hideGuide(); window.startPwaInstall(true); } });
       return;
@@ -253,7 +257,7 @@
       showGuide("Chrome에서 설치하기", [
         "오른쪽 위 <strong>⋮</strong> 메뉴를 눌러 주세요.",
         "<strong>앱 설치</strong>를 누르고 <strong>설치</strong>를 눌러 주세요. (<strong>홈 화면에 추가</strong>의 '바로가기 만들기'는 앱이 아니에요)",
-        "메뉴에 없으면 이미 설치된 거예요. 홈 화면이나 앱 목록에서 <strong>소망페이</strong>를 찾아 주세요.",
+        `메뉴에 없으면 이미 설치된 거예요. 홈 화면이나 앱 목록에서 <strong>${APP_NAME}</strong>를 찾아 주세요.`,
       ]);
       return;
     }

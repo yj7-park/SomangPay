@@ -271,6 +271,12 @@
   dev의 `/guide/`는 가이드 미리보기 서버(basic auth)라 경로를 `/guide-video/`로 했다. sw.js는 `/guide-video/`를 거치지 않는다
   (Range 206). 영상 화면을 열 때 재생기를 미리 띄워 장을 누르면 `guidePlayChapter(id)`로 바로 재생(자동재생 제한 회피).
   Playwright 크로미움은 H.264를 못 트니 테스트할 땐 `--webm`으로 따로 만든 사본을 쓸 것.
+- **관리자 로그인 화면(2026-12-08)**: 회원 앱 로그인(.ig-login*)과 같은 전체 화면 페이지 - `#admin-pin-modal`은 id와
+  showModal/hideModal은 그대로고 `.admin-login-page`(instagram-theme.css)가 덮개를 앱 배경으로 바꾼다. 로고 logo-mark-admin,
+  "소망페이 관리자", 계정 방식 = 휴대폰/비밀번호(보기 토글) + 남색 로그인, PIN 방식 = PIN 칸 + 키패드. 아래 "홈 화면에 앱 설치"는
+  회원 앱과 같은 `pwa-install.js`를 `data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key=...`로 불러 쓴다
+  (관리자 APK·설치된 PWA에선 숨김). 로그인 화면이 z-index 1250이라 설치 안내/알림 창은 1300으로 올렸다. 내용이 화면보다 길면
+  가운데 정렬이 위쪽을 잘라 스크롤도 안 되므로 auto 여백으로 가운데에 둔다.
 - **버튼은 남색으로 통일(2026-12-07)**: 회원/관리자 앱은 `body.page-user/page-admin`에 `--btn-accent`(= `--user-card-bg` #2d326e)를
   두고 instagram-theme.css 기본 버튼·`.btn-primary`·필터 칩·세그먼트 선택이 그걸 쓴다(키오스크는 변수 없음 → 그대로). 링크·토글·
   아이콘 같은 버튼 아닌 액센트는 그대로 연보라. 새 버튼도 `var(--btn-accent, var(--accent-cyan))`.

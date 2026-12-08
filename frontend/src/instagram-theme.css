@@ -1013,3 +1013,34 @@ body.page-user .filter-chip.active, body.page-admin .filter-chip.active {
   background: var(--btn-accent); border-color: var(--btn-accent); color: #fff;
 }
 body.page-admin .seg-control button.is-on { background: var(--btn-accent); color: #fff; }
+
+/* 관리자 로그인(2026-12-08) - 회원 앱 로그인 화면(.ig-login*)과 같은 전체 화면 페이지. #admin-pin-modal은
+   showModal/hideModal로 여닫는 .modal-overlay 그대로 두고, 반투명 덮개 대신 앱 배경으로 화면을 채운다. */
+.admin-login-page {
+  background: var(--bg-dark) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 0 !important;
+  align-items: stretch !important;
+  overflow-y: auto;
+  z-index: 1250;
+}
+.admin-login-page { flex-direction: column; justify-content: flex-start !important; }
+/* 내용이 화면보다 길면(가로 화면, PIN 키패드) 가운데 정렬이 위쪽을 화면 밖으로 밀어 스크롤로도 못 본다 -
+   justify-content 대신 위아래 auto 여백으로 가운데에 두고, 넘치면 위에서부터 스크롤되게 한다. */
+.admin-login-page > .ig-login-wrapper { flex: 1 0 auto; width: 100%; box-sizing: border-box; justify-content: flex-start; }
+.admin-login-page .ig-login { margin-top: auto; }
+.admin-login-page .ig-login-footer { margin-bottom: auto; }
+html.pwa-inset-fallback .admin-login-page > .ig-login-wrapper { padding-top: calc(32px + 1.5rem); padding-bottom: calc(16px + 1.5rem); }
+.admin-login-page .ig-login-form > .ig-field { margin: 0; }
+.admin-login-page .pin-code-input { letter-spacing: 0.3em; }
+.admin-login-page .pin-keypad { margin: 0.4rem 0 0.2rem; grid-template-columns: repeat(3, minmax(0, 68px)); gap: 0.6rem 1.2rem; }
+.admin-login-notice {
+  margin: -0.8rem 0 1.2rem; padding: 0.8rem 1rem; border-radius: 12px; text-align: left;
+  background: rgba(45, 50, 110, 0.07); border: 1px solid rgba(45, 50, 110, 0.25);
+  font-size: 0.8rem; line-height: 1.5; color: var(--text-muted);
+}
+.admin-login-notice strong { color: var(--user-card-bg, #2d326e); }
+body[data-theme="dark"] .admin-login-notice strong { color: #a9b6f0; }
+/* 로그인 화면(z-index 1250) 위에 떠야 하는 창 - 앱 설치 안내, 알림 */
+body.page-admin #pwa-guide-modal, body.page-admin #generic-alert-modal { z-index: 1300; }

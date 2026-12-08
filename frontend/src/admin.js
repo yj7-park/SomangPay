@@ -804,6 +804,18 @@ function completeAdminLogin(token) {
   if (window.maybeShowGuideOnFirstLogin) maybeShowGuideOnFirstLogin();
 }
 
+// 비밀번호 보기/숨기기(회원 앱 로그인 toggleLoginPasswordVisibility와 같음)
+function toggleAdminLoginPasswordVisibility() {
+  const input = document.getElementById("admin-login-password");
+  const btn = document.getElementById("admin-login-password-toggle");
+  if (!input || !btn) return;
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  btn.textContent = show ? "숨기기" : "보기";
+  btn.setAttribute("aria-pressed", String(show));
+  btn.setAttribute("aria-label", show ? "비밀번호 숨기기" : "비밀번호 보기");
+}
+
 async function submitAdminAccountLogin(btn) {
   const phone = (document.getElementById("admin-login-phone").value || "").replace(/\D/g, "");
   const pwInput = document.getElementById("admin-login-password");
