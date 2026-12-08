@@ -1033,8 +1033,6 @@ body.page-admin .seg-control button.is-on { background: var(--btn-accent); color
 .admin-login-page .ig-login-footer { margin-bottom: auto; }
 html.pwa-inset-fallback .admin-login-page > .ig-login-wrapper { padding-top: calc(32px + 1.5rem); padding-bottom: calc(16px + 1.5rem); }
 .admin-login-page .ig-login-form > .ig-field { margin: 0; }
-.admin-login-page .pin-code-input { letter-spacing: 0.3em; }
-.admin-login-page .pin-keypad { margin: 0.4rem 0 0.2rem; grid-template-columns: repeat(3, minmax(0, 68px)); gap: 0.6rem 1.2rem; }
 .admin-login-notice {
   margin: -0.8rem 0 1.2rem; padding: 0.8rem 1rem; border-radius: 12px; text-align: left;
   background: rgba(45, 50, 110, 0.07); border: 1px solid rgba(45, 50, 110, 0.25);

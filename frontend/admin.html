@@ -16,8 +16,8 @@
   <script src="/src/env-badge.js"></script>
   <script src="src/text-size.js?v=20261207_1500" data-key="admin_text_scale"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261208_1500">
-  <link rel="stylesheet" href="src/instagram-theme.css?v=20261208_1500">
+  <link rel="stylesheet" href="src/style.css?v=20261208_1600">
+  <link rel="stylesheet" href="src/instagram-theme.css?v=20261208_1600">
   <script src="jsQR.min.js"></script>
   <script>
     // 푸시 알림(Web Push)을 받으려면 서비스 워커 등록이 필요함 - kiosk.html/user.html과 동일한 패턴.
@@ -304,18 +304,11 @@
           <div id="sms-outbox-list"></div>
         </div>
 
-        <!-- 관리자 인증(#admin-account, admin.js loadAdminAuthSettings) - 관리자 앱 로그인을 PIN / 계정(관리자
-             권한 회원) 중에서 고른다. 키오스크 설정 진입은 키오스크마다 키오스크 상세에서 고른다(2026-11-21).
+        <!-- 관리자 인증(#admin-account, admin.js loadAdminAuthSettings) - 관리자 앱은 관리자 권한 회원 계정으로만
+             로그인한다(2026-12-08 PIN 없앰). 키오스크 설정 진입은 키오스크마다 키오스크 상세에서 PIN / QR·NFC를 고른다.
              관리자 권한은 회원 상세에서 준다. -->
         <div class="settings-group-label">관리자 인증</div>
         <div class="glass-container admin-auth-card" style="padding: 1.5rem; margin-bottom: 1.2rem;">
-          <div class="settings-row">
-            <span style="font-size: 0.8rem; color: var(--text-muted);">관리자 앱 로그인</span>
-            <div class="seg-control" style="margin-left: auto;">
-              <button id="a-auth-admin_app-pin" type="button" onclick="setAdminAuthMode('admin_app', 'pin')">PIN</button>
-              <button id="a-auth-admin_app-account" type="button" onclick="setAdminAuthMode('admin_app', 'account')">계정</button>
-            </div>
-          </div>
           <p id="a-auth-note" class="sms-settings-note"></p>
           <div class="settings-row">
             <span id="a-auth-me" style="font-size: 0.8rem; color: var(--text-muted);"></span>
@@ -865,8 +858,8 @@
 
   <!-- Admin PIN Auth Modal -->
   <!-- 관리자 로그인(2026-12-08) - 회원 앱 로그인 화면(.ig-login*, #login-b)과 같은 전체 화면 페이지로 맞췄다.
-       showModal/hideModal로 여닫는 건 그대로(id 유지). 제목/안내/입력 영역은 서버 설정(/api/auth-config admin_app)에 따라
-       PIN 키패드 또는 계정 로그인(관리자 권한 회원의 휴대폰 번호 + 회원 앱 비밀번호)으로 바뀐다(showAdminLoginModal, admin.js). -->
+       showModal/hideModal로 여닫는 건 그대로(id 유지). 관리자 앱은 계정 로그인만(관리자 권한 회원의 휴대폰 번호 + 회원 앱
+       비밀번호) - PIN 로그인은 2026-12-08에 없앴다(PIN은 키오스크 설정 진입에만). -->
   <div id="admin-pin-modal" class="modal-overlay admin-login-page" style="display: none;">
     <div class="ig-login-wrapper">
       <div class="ig-login">
@@ -874,7 +867,7 @@
           <img src="/icons/logo-mark-admin.svg" alt="" class="ig-login-logo">
           <h1 class="ig-login-wordmark">소망페이 관리자</h1>
           <span id="admin-login-title" hidden>관리자 로그인</span>
-          <p id="admin-login-desc" class="ig-login-sub">관리자 PIN 번호를 입력하세요.</p>
+          <p id="admin-login-desc" class="ig-login-sub">관리자 권한이 있는 회원의 휴대폰 번호와<br>회원 앱 비밀번호로 로그인하세요.</p>
         </div>
 
         <!-- 앱 안에서만 보임(showAdminPinDetectNoticeIfNative, admin.js) - 로그인이 실시간 입금
@@ -884,7 +877,7 @@
           한 번 로그인하면 이후 앱을 껐다 켜도 계속 자동감지가 동작합니다. 로그인 후 설정 탭에서 "알림 접근 권한"도 함께 켜주세요.
         </div>
 
-        <form id="admin-account-login-section" class="ig-login-form" style="display: none;" onsubmit="event.preventDefault(); submitAdminAccountLogin(this.querySelector('button[type=submit]'));" novalidate>
+        <form id="admin-account-login-section" class="ig-login-form" onsubmit="event.preventDefault(); submitAdminAccountLogin(this.querySelector('button[type=submit]'));" novalidate>
           <label class="ig-field">
             <input type="tel" id="admin-login-phone" class="ig-input" placeholder=" " maxlength="13" inputmode="numeric" autocomplete="username" oninput="formatPhoneInput(this); clearAdminPinError()">
             <span class="ig-field-label">휴대폰 번호</span>
@@ -897,35 +890,6 @@
           <p id="admin-account-error" class="ig-login-error" role="alert" style="display: none;"></p>
           <button type="submit" class="ig-login-btn">로그인</button>
         </form>
-
-        <div id="admin-pin-login-section" class="ig-login-form">
-          <!-- inputmode="none"(#redesign, 사용자 피드백: "가상 키보드가 나와버리잖아") - 아래
-               전용 숫자 키패드로만 입력받는다. 물리 키보드 입력/Enter 제출은 그대로 동작한다. -->
-          <label class="ig-field">
-            <input type="password" id="admin-pin-input" class="ig-input pin-code-input" placeholder=" " maxlength="8" inputmode="none" autocomplete="off" onkeyup="if(event.key==='Enter') submitAdminPin();" oninput="clearAdminPinError()">
-            <span class="ig-field-label">PIN 번호</span>
-          </label>
-          <!-- 오류는 알림 모달 대신 입력칸 바로 아래 한 줄로(#admin-b) -->
-          <p id="admin-pin-error" class="ig-login-error" role="alert" style="display: none;"></p>
-
-          <!-- 숫자 키패드(#redesign) - 위 입력칸에 직접 타이핑해도 그대로 동작한다(admin.js 참고). -->
-          <div class="pin-keypad" id="admin-pin-keypad">
-            <button type="button" class="pin-key" data-digit="1">1</button>
-            <button type="button" class="pin-key" data-digit="2">2</button>
-            <button type="button" class="pin-key" data-digit="3">3</button>
-            <button type="button" class="pin-key" data-digit="4">4</button>
-            <button type="button" class="pin-key" data-digit="5">5</button>
-            <button type="button" class="pin-key" data-digit="6">6</button>
-            <button type="button" class="pin-key" data-digit="7">7</button>
-            <button type="button" class="pin-key" data-digit="8">8</button>
-            <button type="button" class="pin-key" data-digit="9">9</button>
-            <span class="pin-key pin-key-spacer" aria-hidden="true"></span>
-            <button type="button" class="pin-key" data-digit="0">0</button>
-            <button type="button" class="pin-key pin-key-backspace" id="admin-pin-backspace" aria-label="한 글자 지우기"><span data-icon="backspace"></span></button>
-          </div>
-
-          <button type="button" class="ig-login-btn" onclick="submitAdminPin()">인증하기</button>
-        </div>
 
         <!-- 홈 화면에 앱 설치(src/pwa-install.js, 회원 앱과 같은 버튼) - 설치된 앱/관리자 APK에서는 숨김. -->
         <button type="button" class="ig-login-install-btn" data-pwa-install style="display: none;" onclick="startPwaInstall()">
@@ -1006,7 +970,7 @@
   <script src="src/history-render.js?v=20260831_2306"></script>
   <script src="src/ws-client.js?v=20260904_0500"></script>
   <script src="src/guide-help.js?v=20261208_1500" data-base="guide-video/admin/" data-seen-key="admin_guide_seen"></script>
-  <script src="src/admin.js?v=20261208_1500"></script>
+  <script src="src/admin.js?v=20261208_1600"></script>
   <script src="src/pwa-install.js?v=20261208_1500" data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key="somang_admin_pwa_installed"></script>
 </body>
 </html>

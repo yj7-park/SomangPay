@@ -9,6 +9,9 @@
   "admin_<method>_kiosk_d<키오스크 id>"로 어느 키오스크에서 받았는지 담는다. 옛 전체 설정(app_settings
   admin_auth_mode.kiosk)은 컬럼 추가 때 기존 키오스크로 옮겼고 더는 쓰지 않는다.
 
+2026-12-08: 관리자 앱은 PIN 로그인을 없앴다(사용자 결정) - 늘 "account". PIN은 키오스크 설정 진입에만 남는다.
+그래서 관리자 앱에 들어갈 회원이 0명이 되지 않게 마지막 관리자의 권한 회수를 막는다(main.update_admin_privilege).
+
 기본값은 둘 다 "account"다. 다만 그 방식으로 들어갈 수 있는 관리자 회원이 한 명도 없으면(처음 배포 직후,
 권한을 모두 회수한 경우) 잠겨서 아무도 못 들어오지 않게 그 화면은 PIN으로 동작한다(effective_mode).
 
@@ -34,6 +37,8 @@ def _setting_key(surface: str) -> str:
 
 
 def configured_mode(db: Session, surface: str) -> str:
+    if surface == "admin_app":
+        return "account"  # 관리자 앱 PIN 로그인 없음(2026-12-08)
     row = db.get(models.AppSetting, _setting_key(surface))
     return row.value if row and row.value in METHODS else DEFAULT_MODE
 
@@ -49,6 +54,8 @@ def eligible_admins_query(db: Session, surface: str):
 
 def effective_mode(db: Session, surface: str) -> str:
     mode = configured_mode(db, surface)
+    if surface == "admin_app":
+        return mode  # 관리자 회원이 없다고 PIN으로 열어 주지 않는다
     if mode == "account" and eligible_admins_query(db, surface).first() is None:
         return "pin"
     return mode
@@ -80,6 +87,8 @@ def modes(db: Session) -> Dict[str, Dict[str, str]]:
 def set_mode(db: Session, surface: str, mode: str):
     if surface not in SURFACES or mode not in METHODS:
         raise ValueError("잘못된 설정입니다.")
+    if surface == "admin_app" and mode != "account":
+        raise ValueError("관리자 앱은 관리자 계정으로만 로그인합니다.")
     row = db.get(models.AppSetting, _setting_key(surface))
     if row:
         row.value = mode

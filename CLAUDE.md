@@ -273,8 +273,8 @@
   Playwright 크로미움은 H.264를 못 트니 테스트할 땐 `--webm`으로 따로 만든 사본을 쓸 것.
 - **관리자 로그인 화면(2026-12-08)**: 회원 앱 로그인(.ig-login*)과 같은 전체 화면 페이지 - `#admin-pin-modal`은 id와
   showModal/hideModal은 그대로고 `.admin-login-page`(instagram-theme.css)가 덮개를 앱 배경으로 바꾼다. 로고 logo-mark-admin,
-  "소망페이 관리자", 계정 방식 = 휴대폰/비밀번호(보기 토글) + 남색 로그인, PIN 방식 = PIN 칸 + 키패드. 아래 "홈 화면에 앱 설치"는
-  회원 앱과 같은 `pwa-install.js`를 `data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key=...`로 불러 쓴다
+  "소망페이 관리자", 휴대폰/비밀번호(보기 토글) + 남색 로그인. 아래 "홈 화면에 앱 설치"는
+  (PIN 키패드는 2026-12-08 관리자 앱 PIN 로그인을 없애며 뺐다) 회원 앱과 같은 `pwa-install.js`를 `data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key=...`로 불러 쓴다
   (관리자 APK·설치된 PWA에선 숨김). 로그인 화면이 z-index 1250이라 설치 안내/알림 창은 1300으로 올렸다. 내용이 화면보다 길면
   가운데 정렬이 위쪽을 잘라 스크롤도 안 되므로 auto 여백으로 가운데에 둔다.
 - **버튼은 남색으로 통일(2026-12-07)**: 회원/관리자 앱은 `body.page-user/page-admin`에 `--btn-accent`(= `--user-card-bg` #2d326e)를
@@ -322,6 +322,10 @@
 - 관리자 권한은 **일반 회원 계정에 얹는다**(`users.is_admin`, 회원 상세 "관리자 권한" 스위치,
   `PUT /api/admin/users/{id}/admin-privilege`). role은 USER 그대로라 회원 목록/결제/입금 매칭에 평소처럼 나온다.
   `role == "ADMIN"`인 시드 계정("admin")은 PIN 세션용으로만 남는다.
+- **관리자 앱 PIN 로그인은 없앴다(2026-12-08, 사용자 결정)** - 관리자 앱은 관리자 권한 회원 계정(휴대폰 + 회원 앱 비밀번호)으로만
+  들어오고 PIN은 키오스크 설정 진입에만 남는다. `admin_auth.configured/effective_mode("admin_app")`는 늘 "account"(관리자 회원이 없어도
+  PIN으로 열어 주지 않음), 설정 탭 방식 선택 줄도 뺐다. 그래서 들어올 수 있는 마지막 관리자(활성 + 앱 비밀번호 + 휴대폰)의 권한 회수는
+  400으로 막는다(`update_admin_privilege`). 아래 PIN 폴백 설명은 이제 키오스크에만 해당한다.
 - 인증 방식은 화면별로 고른다(설정 탭 "관리자 인증", `app_settings` 키 `admin_auth_mode.admin_app|kiosk`,
   `services/admin_auth.py`): 관리자 앱 = PIN / 계정(관리자 권한 회원의 휴대폰 + **회원 앱과 같은 비밀번호**,
   `POST /api/admin/login`), 키오스크 설정 = PIN / QR·NFC(관리자 권한 회원의 QR 코드나 NFC 카드,

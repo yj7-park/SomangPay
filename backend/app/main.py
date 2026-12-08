@@ -1322,7 +1322,8 @@ def verify_admin_auth(req: AdminAuthVerifyRequest, request: Request, db: Session
 
     if req.pin:
         if mode != "pin":
-            raise HTTPException(status_code=400, detail="지금은 PIN이 아니라 관리자 계정으로 들어가도록 설정돼 있어요.")
+            raise HTTPException(status_code=400, detail="관리자 앱은 관리자 계정(휴대폰 번호 + 비밀번호)으로 로그인해요." if surface == "admin_app"
+                                else "지금은 PIN이 아니라 관리자 카드로 들어가도록 설정돼 있어요.")
         # 시도 제한은 PIN에만 - QR/NFC는 추측할 수 있는 값이 아니고, 서버가 프록시 뒤라 모든 요청 IP가
         # 같게 보여서 키오스크에 엉뚱한 QR을 몇 번 비춘 것만으로 PIN까지 막히면 안 된다.
         if not security.register_pin_attempt(client_ip):
@@ -1382,8 +1383,6 @@ def admin_account_login(req: schemas.AdminAccountLoginRequest, db: Session = Dep
     """관리자 앱 계정 로그인(services/admin_auth.py) - 관리자 권한 회원이 휴대폰 번호 + 회원 앱과 같은
     비밀번호로 들어온다. 시도 제한은 번호별(서버가 프록시 뒤라 IP가 모두 같게 보여서 IP별로 막으면
     한 사람이 틀린 걸로 모든 관리자가 막힌다)."""
-    if admin_auth.effective_mode(db, "admin_app") != "account":
-        raise HTTPException(status_code=400, detail="지금은 관리자 PIN으로 들어가도록 설정돼 있어요.")
     phone = normalize_phone(req.phone)
     if not security.register_pin_attempt(f"admin-login:{phone}"):
         raise HTTPException(status_code=429, detail="여러 번 틀렸어요. 5분 뒤에 다시 시도해 주세요.")
@@ -1446,7 +1445,10 @@ async def update_admin_auth_settings(req: schemas.AdminAuthSettingsUpdate, db: S
             continue
         if mode not in admin_auth.METHODS:
             raise HTTPException(status_code=400, detail="방식은 pin 또는 account만 가능합니다.")
-        admin_auth.set_mode(db, surface, mode)
+        try:
+            admin_auth.set_mode(db, surface, mode)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     db.commit()
     await notify_admins(["settings"])
     return _admin_auth_settings_payload(db)
@@ -1459,6 +1461,11 @@ async def update_admin_privilege(user_id: int, req: schemas.AdminPrivilegeUpdate
     user = db.get(models.User, user_id)
     if not user or user.role == "ADMIN":
         raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
+    # 관리자 앱은 계정으로만 들어오므로(2026-12-08) 들어갈 수 있는 관리자가 0명이 되면 아무도 못 들어온다.
+    if user.is_admin and not req.is_admin:
+        others = admin_auth.eligible_admins_query(db, "admin_app").filter(models.User.id != user.id).first()
+        if others is None:
+            raise HTTPException(status_code=400, detail="관리자 앱에 들어올 수 있는 마지막 관리자라 권한을 회수할 수 없어요. 다른 회원에게 먼저 관리자 권한을 주세요.")
     user.is_admin = req.is_admin
     db.commit()
     await notify_admins(["users", "settings"])

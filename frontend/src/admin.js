@@ -208,7 +208,6 @@ document.addEventListener("DOMContentLoaded", () => {
   hydrateAdminWebVersionText();
   updateFixedViewLayoutMetrics(); // PIN 인증 전에도 --header-h/뷰 높이를 미리 맞춰 둔다
   initAdminTheme();
-  initAdminPinKeypad();
 
   // APK 다운로드 링크는 웹 브라우저에서만 의미가 있다 - 이미 설치된 네이티브 앱
   // 안(AndroidInterface 있음)에서는 굳이 보여줄 필요가 없어 숨긴다.
@@ -724,69 +723,26 @@ if (window.navigator && navigator.serviceWorker) {
   });
 }
 
-// PIN 화면 숫자 키패드(#redesign) - 텍스트 입력칸(admin-pin-input)에 직접 쓰는 대신
-// 탭으로 채울 수 있게 한다. 백엔드가 PIN 길이를 고정하지 않아(verify-pin이 문자열을 그대로
-// 검증) 자동 제출 대신 입력칸과 똑같이 maxlength까지 채우고 "인증하기"로 넘긴다 - 물리
-// 키보드로 입력칸에 직접 타이핑하는 것도 계속 그대로 동작한다(데스크톱 사이드바 레이아웃).
-function initAdminPinKeypad() {
-  const keypad = document.getElementById("admin-pin-keypad");
-  if (!keypad) return;
-  keypad.querySelectorAll(".pin-key[data-digit]").forEach(btn => {
-    btn.addEventListener("click", () => appendAdminPinDigit(btn.dataset.digit));
-  });
-  document.getElementById("admin-pin-backspace")?.addEventListener("click", removeAdminPinDigit);
-}
-
-function appendAdminPinDigit(digit) {
-  const input = document.getElementById("admin-pin-input");
-  if (!input) return;
-  const max = Number(input.getAttribute("maxlength")) || 8;
-  if (input.value.length >= max) return;
-  clearAdminPinError();
-  input.value += digit;
-}
-
-function removeAdminPinDigit() {
-  const input = document.getElementById("admin-pin-input");
-  if (!input) return;
-  clearAdminPinError();
-  input.value = input.value.slice(0, -1);
-}
-
-// PIN 오류는 입력칸 아래 한 줄(#admin-pin-error)로(#admin-b) - 회원 앱 로그인의
+// 로그인 오류는 입력칸 아래 한 줄(#admin-account-error)로(#admin-b) - 회원 앱 로그인의
 // showLoginError/clearLoginError와 같은 방식.
 function showAdminPinError(message) {
-  const accountVisible = document.getElementById("admin-account-login-section")?.style.display !== "none";
-  const el = document.getElementById(accountVisible ? "admin-account-error" : "admin-pin-error");
+  const el = document.getElementById("admin-account-error");
   if (!el) return;
   el.textContent = message;
   el.style.display = "";
 }
 
 function clearAdminPinError() {
-  ["admin-pin-error", "admin-account-error"].forEach(id => {
+  ["admin-account-error"].forEach(id => {
     const el = document.getElementById(id);
     if (el) { el.style.display = "none"; el.textContent = ""; }
   });
 }
 
 // ============ 관리자 로그인 (#admin-account) ============
-// 로그인 창은 서버 설정(/api/auth-config의 admin_app)에 따라 PIN 키패드 또는 계정 로그인(관리자 권한
-// 회원의 휴대폰 번호 + 회원 앱과 같은 비밀번호)을 띄운다. 관리자 권한 회원이 아직 없으면 서버가 "pin"을
-// 돌려준다(services/admin_auth.py effective_mode).
+// 관리자 앱은 관리자 권한 회원의 휴대폰 번호 + 회원 앱과 같은 비밀번호로만 들어온다(2026-12-08 PIN 로그인 없앰 -
+// PIN은 키오스크 설정 진입에만 남았다).
 async function showAdminLoginModal() {
-  let mode = "pin";
-  try {
-    const res = await fetch(`${API_BASE}/auth-config`);
-    if (res.ok) mode = (await res.json()).admin_app || "pin";
-  } catch (e) { /* 서버 연결 실패 - PIN 화면으로 두고, 제출 시 오류 줄로 안내 */ }
-  const account = mode === "account";
-  document.getElementById("admin-account-login-section").style.display = account ? "" : "none";
-  document.getElementById("admin-pin-login-section").style.display = account ? "none" : "";
-  document.getElementById("admin-login-title").innerText = account ? "관리자 로그인" : "관리자 PIN 인증";
-  document.getElementById("admin-login-desc").innerText = account
-    ? "관리자 권한이 있는 회원의 휴대폰 번호와 비밀번호를 입력하세요."
-    : "관리자 PIN 번호를 입력하세요.";
   clearAdminPinError();
   showModal("admin-pin-modal");
 }
@@ -837,7 +793,6 @@ async function submitAdminAccountLogin(btn) {
         completeAdminLogin(data.token);
       } else {
         const detail = typeof data.detail === "string" ? data.detail : "로그인하지 못했어요. 다시 시도해 주세요.";
-        if (res.status === 400 && /PIN으로 들어가도록/.test(detail)) await showAdminLoginModal(); // 방식이 바뀐 경우
         showAdminPinError(detail);
       }
     } catch (err) {
@@ -856,42 +811,6 @@ function logoutAdmin() {
   localStorage.removeItem("admin_token");
   syncAdminTokenToNative();
   showAdminLoginModal();
-}
-
-async function submitAdminPin() {
-  const pinInput = document.getElementById("admin-pin-input");
-  const pin = pinInput ? pinInput.value.trim() : "";
-  if (!pin) {
-    showAdminPinError("PIN 번호를 입력하세요.");
-    return;
-  }
-
-  try {
-    const res = await fetch(`${API_BASE}/admin/verify-pin`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin: pin, surface: "admin_app" })
-    });
-
-    const data = await res.json().catch(() => ({}));
-
-    if (res.ok && data.token) {
-      completeAdminLogin(data.token);
-    } else if (res.status === 400 && data.detail) {
-      // 방식이 계정 로그인으로 바뀐 경우 - 계정 로그인 창으로 바꾸고 안내한다.
-      if (pinInput) pinInput.value = "";
-      await showAdminLoginModal();
-      showAdminPinError(data.detail);
-    } else if (res.status === 429) {
-      showAdminPinError(data.detail || "PIN 시도 횟수를 초과했습니다. 잠시 후 다시 시도하세요.");
-    } else {
-      showAdminPinError("PIN 번호가 맞지 않아요. 다시 입력해 주세요.");
-      if (pinInput) pinInput.value = "";
-    }
-  } catch (err) {
-    console.error("PIN Auth error:", err);
-    showAdminPinError("서버에 연결하지 못했어요. 잠시 후 다시 시도하세요.");
-  }
 }
 
 function initAdminDashboard() {
@@ -2441,16 +2360,9 @@ async function toggleDetailUserAdmin() {
   const user = users.find(u => u.id === currentDetailUserId);
   if (!user) return;
   const grant = !user.is_admin;
-  let before = null;
-  try { before = await (await fetch(`${API_BASE}/auth-config`)).json(); } catch (e) { before = null; }
-  let msg = grant
+  const msg = grant
     ? `${user.name}님에게 관리자 권한을 줄까요?\n관리자 앱과 키오스크 설정에 들어갈 수 있게 됩니다.`
     : `${user.name}님의 관리자 권한을 회수할까요?\n이 회원으로 로그인한 관리자 화면은 바로 로그아웃됩니다.`;
-  // 첫 관리자 회원이면 PIN으로 동작하던 화면이 계정 방식으로 바뀌어 PIN 세션이 모두 끊긴다 - 미리 알린다.
-  if (grant && before && (before.admin_app === "pin" || before.kiosk === "pin")) {
-    msg += "\n\n※ 계정 방식으로 설정된 화면은 관리자 권한 회원이 생기는 순간부터 PIN 대신 계정으로만 들어갈 수 있어요. "
-      + "관리자 앱은 이 회원이 회원 앱 비밀번호를 정해 두었을 때부터 바뀌고, 그때 PIN으로 로그인해 둔 기기(문자 발송 태블릿 포함)는 다시 로그인해야 해요.";
-  }
   if (!(await showConfirmModal(msg))) return;
   const btn = document.getElementById("detail-member-admin-toggle");
   btn.disabled = true;
@@ -2477,7 +2389,6 @@ async function toggleDetailUserAdmin() {
 }
 
 // ============ 설정 > 관리자 인증 (#admin-account) ============
-const ADMIN_AUTH_SURFACE_LABEL = { admin_app: "관리자 앱" };
 
 async function loadAdminAuthSettings() {
   if (!isAdminAuthenticated) return;
@@ -2498,48 +2409,15 @@ async function loadAdminAuthSettings() {
 }
 
 function renderAdminAuthSettings(data) {
-  let fallback = false;
-  // 키오스크 설정 진입 방식은 키오스크마다 고른다(키오스크 상세, 2026-11-21).
-  for (const surface of ["admin_app"]) {
-    const m = data.modes[surface];
-    ["pin", "account"].forEach(method => {
-      document.getElementById(`a-auth-${surface}-${method}`)?.classList.toggle("is-on", m.configured === method);
-    });
-    if (m.configured === "account" && m.effective === "pin") fallback = true;
-  }
-  // 짧게(2026-11-08 사용자 피드백 "문구가 과해") - 관리자 목록 한 줄 + 필요할 때만 PIN 대체 안내 한 줄.
+  // 관리자 앱 로그인은 계정 방식뿐(2026-12-08) - 관리자 목록만 보여 준다. 키오스크 설정 진입 방식은 키오스크 상세.
   const admins = data.admins || [];
+  const ready = admins.filter(a => a.status === "ACTIVE" && a.password_set && a.phone);
   const lines = [admins.length ? `관리자: ${admins.map(a => a.name).join(", ")}` : "관리자 권한 회원이 없어요. 회원 상세에서 켜 주세요."];
-  if (fallback && admins.length) lines.push("앱 가입한 관리자가 없어 지금은 PIN으로 들어가요.");
-  else if (fallback) lines.push("그동안은 PIN으로 들어가요.");
+  if (admins.length && ready.length < admins.length) {
+    lines.push("회원 앱 비밀번호를 정한 관리자만 관리자 앱에 로그인할 수 있어요.");
+  }
   const noteEl = document.getElementById("a-auth-note");
   if (noteEl) noteEl.innerText = lines.join("\n");
-}
-
-async function setAdminAuthMode(surface, mode) {
-  const label = ADMIN_AUTH_SURFACE_LABEL[surface];
-  const how = mode === "pin" ? "공용 관리자 PIN" : "관리자 권한 회원의 휴대폰 번호와 비밀번호";
-  let msg = `${label} 진입 방식을 "${how}"(으)로 바꿀까요?`;
-  if (surface === "admin_app") msg += "\n\n바뀌면 지금 다른 방식으로 로그인해 둔 관리자 앱(문자 발송 태블릿 포함)은 모두 다시 로그인해야 해요.";
-  if (!(await showConfirmModal(msg))) return;
-  try {
-    const res = await adminFetch(`${API_BASE}/admin/auth-settings`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ [surface]: mode })
-    });
-    if (res.ok) {
-      renderAdminAuthSettings(await res.json());
-      showToast(`${label} 진입 방식을 바꿨습니다.`);
-      // 이 기기 세션이 새 방식과 안 맞으면 다음 요청에서 401 → 로그인 창(adminFetch).
-      loadAdminAuthSettings();
-    } else if (res.status !== 401) {
-      const data = await res.json().catch(() => ({}));
-      await showAlertModal(`변경 실패: ${data.detail || '오류 발생'}`);
-    }
-  } catch (err) {
-    console.error("setAdminAuthMode error:", err);
-  }
 }
 
 async function toggleDetailUserActive() {
