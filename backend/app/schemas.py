@@ -379,6 +379,7 @@ class StatsSummaryResponse(BaseModel):
     total_users: int
     total_balance: int
     users_with_balance: int
+    active_users: int = 0  # 홈 잔액 카드 "회원 N명"(2026-12-10, 활성 회원 기준)
     pending_deposit_count: int
     error_deposit_count: int
     today: StatsPeriod

@@ -1653,7 +1653,8 @@ function renderHomePeriodStats(stats) {
 
 function renderDashboard(stats) {
   const totalBalance = Number(stats.total_balance).toLocaleString();
-  const memberCount = Number(stats.users_with_balance).toLocaleString();
+  // 회원 수는 활성 회원 기준(2026-12-10 사용자 요청 - 전엔 잔액이 있는 회원 수)
+  const memberCount = Number(stats.active_users ?? stats.users_with_balance).toLocaleString();
   document.getElementById("stat-total-balance").innerHTML = `${totalBalance}<span class="user-balance-unit">원</span>`;
   document.getElementById("stat-users-with-balance").innerText = memberCount;
   renderHomePeriodStats(stats);

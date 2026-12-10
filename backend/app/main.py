@@ -2230,6 +2230,9 @@ def get_stats_summary(db: Session = Depends(get_db), _admin: models.User = Depen
     users_with_balance = db.query(models.User).filter(
         models.User.role == "USER", models.User.credit_balance > 0
     ).count()
+    active_users = db.query(models.User).filter(
+        models.User.role == "USER", models.User.status == "ACTIVE"
+    ).count()
     pending_deposit_count = db.query(models.BankTransaction).filter(models.BankTransaction.status == "PENDING").count()
     error_deposit_count = db.query(models.BankTransaction).filter(models.BankTransaction.status == "ERROR").count()
 
@@ -2239,6 +2242,7 @@ def get_stats_summary(db: Session = Depends(get_db), _admin: models.User = Depen
         total_users=total_users,
         total_balance=total_balance,
         users_with_balance=users_with_balance,
+        active_users=active_users,
         pending_deposit_count=pending_deposit_count,
         error_deposit_count=error_deposit_count,
         today=_stats_period_for(db, period_starts["today"]),
