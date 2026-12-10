@@ -16,7 +16,7 @@
   <script src="/src/env-badge.js"></script>
   <script src="src/text-size.js?v=20261207_1500" data-key="admin_text_scale"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261208_1600">
+  <link rel="stylesheet" href="src/style.css?v=20261210_1100">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261208_1600">
   <script src="jsQR.min.js"></script>
   <script>
@@ -158,6 +158,8 @@
             <span data-icon="x"></span>
           </button>
         </div>
+        <!-- 회원 필터 칩(2026-12-10) - 하나만 고르고 다시 누르면 해제, 검색어와 같이 적용(admin.js renderMemberFilterChips) -->
+        <div class="filter-chip-row" id="member-filter-chips"></div>
         <div class="member-feed" id="search-member-feed"></div>
       </div>
 
@@ -970,7 +972,7 @@
   <script src="src/history-render.js?v=20260831_2306"></script>
   <script src="src/ws-client.js?v=20260904_0500"></script>
   <script src="src/guide-help.js?v=20261208_1500" data-base="guide-video/admin/" data-seen-key="admin_guide_seen"></script>
-  <script src="src/admin.js?v=20261210_1000"></script>
+  <script src="src/admin.js?v=20261210_1100"></script>
   <script src="src/pwa-install.js?v=20261208_1930" data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key="somang_admin_pwa_installed"></script>
 </body>
 </html>

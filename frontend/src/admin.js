@@ -1719,6 +1719,13 @@ function renderMemberFeedCard(u) {
   return div;
 }
 
+function clearMemberFilters() {
+  memberFilter = "";
+  const input = document.getElementById("member-search-input");
+  if (input) input.value = "";
+  renderMemberFeed();
+}
+
 // 입력칸 오른쪽 X 버튼(#26) - 검색어를 지우고 목록/하이라이팅을 원래대로 되돌린다.
 function clearMemberSearchInput() {
   const input = document.getElementById("member-search-input");
@@ -1726,6 +1733,37 @@ function clearMemberSearchInput() {
   input.value = "";
   renderMemberFeed();
   input.focus();
+}
+
+// 회원 목록 필터 칩(2026-12-10 사용자 요청: 활성/비활성/시니어/어린이/미취학/관리자). 하나만 고르고, 다시 누르면 해제(전체).
+// 미취학은 회원 유형이 따로 없어 생년월일로 센다 - 태어난 해 기준 한국 나이 7세 이하(어린이 8~13세 아래, member_age.py와 같은 기준).
+let memberFilter = "";
+const MEMBER_FILTERS = [
+  ["ACTIVE", "활성", u => u.status === "ACTIVE"],
+  ["INACTIVE", "비활성", u => u.status === "INACTIVE"],
+  ["SENIOR", "시니어", u => u.user_type === "SENIOR"],
+  ["CHILD", "어린이", u => u.user_type === "CHILD"],
+  ["PRESCHOOL", "미취학", u => isPreschoolMember(u)],
+  ["ADMIN", "관리자", u => !!u.is_admin],
+];
+function isPreschoolMember(u) {
+  if (!u.birth_date) return false;
+  const year = Number(String(u.birth_date).slice(0, 4));
+  if (!year) return false;
+  const koreanAge = new Date().getFullYear() - year + 1;
+  return koreanAge >= 1 && koreanAge <= 7;
+}
+function selectMemberFilter(key) {
+  memberFilter = memberFilter === key ? "" : key;
+  renderMemberFeed();
+}
+function renderMemberFilterChips(pool) {
+  const row = document.getElementById("member-filter-chips");
+  if (!row) return;
+  row.innerHTML = MEMBER_FILTERS.map(([key, label, fn]) => `
+    <button type="button" class="filter-chip ${key === memberFilter ? "active" : ""}" onclick="selectMemberFilter('${key}')">
+      ${label}<span class="filter-chip-count">${pool.filter(fn).length.toLocaleString()}</span>
+    </button>`).join("");
 }
 
 // 정지 회원은 검색/목록에서 숨긴다(#28) - "개발자 메뉴" 안의 정지 유저 목록에서만 보인다.
@@ -1736,19 +1774,23 @@ function renderMemberFeed() {
   document.getElementById("member-search-input-wrap")?.classList.toggle("has-value", !!query);
 
   const activeUsers = users.filter(u => u.status !== "SUSPENDED");
-  const filtered = !query ? activeUsers : activeUsers.filter(u => {
+  const searched = !query ? activeUsers : activeUsers.filter(u => {
     const haystack = [u.name, u.phone].filter(Boolean).join(" ").toLowerCase();
     return haystack.includes(query);
   });
+  // 칩 건수는 검색어까지 적용한 기준(검색 결과 안에서 몇 명인지)
+  renderMemberFilterChips(searched);
+  const chip = MEMBER_FILTERS.find(f => f[0] === memberFilter);
+  const filtered = chip ? searched.filter(chip[2]) : searched;
 
   // 필터가 걸려 있으면 목록 맨 위에 "필터 해제" 버튼을 둔다(#26) - 검색 패널을 다시 열지
   // 않고도 목록만 빠르게 전체로 되돌릴 수 있게.
-  const clearFilterHtml = query
-    ? `<button type="button" class="member-search-clear-filter" onclick="clearMemberSearchInput()">필터 해제 (${filtered.length}건 검색됨)</button>`
+  const clearFilterHtml = (query || chip)
+    ? `<button type="button" class="member-search-clear-filter" onclick="clearMemberFilters()">필터 해제 (${filtered.length.toLocaleString()}명)</button>`
     : "";
 
   if (filtered.length === 0) {
-    feed.innerHTML = clearFilterHtml + `<p style="text-align:center; color: var(--text-muted); padding: 2rem 0;">${query ? '검색 결과가 없습니다.' : '등록된 회원이 없습니다.'}</p>`;
+    feed.innerHTML = clearFilterHtml + `<p style="text-align:center; color: var(--text-muted); padding: 2rem 0;">${(query || chip) ? '조건에 맞는 회원이 없습니다.' : '등록된 회원이 없습니다.'}</p>`;
     return;
   }
   feed.innerHTML = clearFilterHtml;
