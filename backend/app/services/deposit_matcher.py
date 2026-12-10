@@ -1,7 +1,7 @@
 import re
 from typing import Optional
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app import models
 
@@ -14,15 +14,46 @@ _LEGACY_INACTIVE_MEMO_PREFIX = "비활성 회원("
 
 _SUFFIX = re.compile(r"[A-Z]")
 
+# 외국인(로마자) 이름(2026-12-10): 회원 이름은 "Tola Sisay Hirpa"처럼 띄어 쓰고 대소문자가 섞였는데, 은행 문자 입금자명은
+# "TOLASISAY"처럼 띄어쓰기 없이 대문자이고 길면 뒤가 잘린다. 입금자명이 로마자(한글 없음)면 공백·기호를 빼고 대문자로 맞춘 뒤
+# 같거나, 회원 이름이 입금자명으로 시작하면(잘림, 입금자명 6자 이상일 때만 - 너무 짧으면 엉뚱한 사람과 겹침) 같은 사람으로 본다.
+_LATIN_PREFIX_MIN = 6
+
+
+def is_latin_name(name: str) -> bool:
+    n = name or ""
+    return bool(re.search(r"[A-Za-z]{2}", n)) and not re.search(r"[가-힣]", n)
+
+
+def latin_key(name: str) -> str:
+    return re.sub(r"[^A-Z]", "", (name or "").upper())
+
+
+def latin_name_matches(member_name: str, depositor_name: str) -> bool:
+    m, d = latin_key(member_name), latin_key(depositor_name)
+    if not m or not d:
+        return False
+    return m == d or (len(d) >= _LATIN_PREFIX_MIN and m.startswith(d))
+
 
 def name_matches(member_name: str, depositor_name: str) -> bool:
     """입금자명과 회원 이름이 같은 사람으로 볼 만한지 - 이름이 그대로 같거나, 회원 이름이 입금자명 +
-    동명이인 구분 꼬리 한 글자(A~Z, 예: 홍길동B)일 때. 은행 입금자명엔 그 꼬리가 없다."""
+    동명이인 구분 꼬리 한 글자(A~Z, 예: 홍길동B)일 때. 은행 입금자명엔 그 꼬리가 없다.
+    입금자명이 로마자면 latin_name_matches(띄어쓰기·대소문자 무시, 뒤 잘림 허용)."""
     m = (member_name or "").strip()
     d = (depositor_name or "").strip()
     if not m or not d:
         return False
+    if is_latin_name(d) and latin_name_matches(m, d):
+        return True
     return m == d or (len(m) == len(d) + 1 and m.startswith(d) and bool(_SUFFIX.fullmatch(m[-1])))
+
+
+def _is_exact(member_name: str, depositor_name: str) -> bool:
+    m, d = (member_name or "").strip(), (depositor_name or "").strip()
+    if m == d:
+        return True
+    return is_latin_name(d) and latin_key(m) == latin_key(d)
 
 
 def pick_owner(candidates, depositor_name: str):
@@ -36,7 +67,7 @@ def pick_owner(candidates, depositor_name: str):
     hits = [u for u in candidates if name_matches(u.name, d)]
     active = [u for u in hits if u.status == "ACTIVE"]
     if active:
-        exact = [u for u in active if u.name.strip() == d]
+        exact = [u for u in active if _is_exact(u.name, d)]
         if len(exact) == 1:
             return exact[0]
         return active[0] if len(active) == 1 else None
@@ -48,12 +79,18 @@ def find_depositor_match(db: Session, depositor_name: str) -> Optional["models.U
     d = (depositor_name or "").strip()
     if not d:
         return None
-    # 후보만 좁히는 1차 필터(이름 그대로 또는 한 글자 더) - 꼬리가 A~Z인지는 name_matches가 본다.
+    return pick_owner(_candidate_rows(db, d), d)
+
+
+def _candidate_rows(db: Session, d: str):
+    """후보만 좁히는 1차 필터(이름 그대로 또는 한 글자 더) - 꼬리가 A~Z인지는 name_matches가 본다.
+    로마자 입금자명이면 공백 뺀 대문자 이름이 입금자명(공백 뺀 대문자)으로 시작하는 회원도 후보."""
     like = d.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "_"
-    rows = db.query(models.User).filter(
-        or_(models.User.name == d, models.User.name.like(like, escape="!"))
-    ).all()
-    return pick_owner(rows, d)
+    conds = [models.User.name == d, models.User.name.like(like, escape="!")]
+    key = latin_key(d) if is_latin_name(d) else ""
+    if key:
+        conds.append(func.upper(func.replace(models.User.name, " ", "")).like(key + "%"))
+    return db.query(models.User).filter(or_(*conds)).all()
 
 
 def match_new_deposit(db: Session, txn: "models.BankTransaction") -> None:
@@ -82,10 +119,7 @@ def match_new_deposit(db: Session, txn: "models.BankTransaction") -> None:
 def no_match_memo(db: Session, depositor_name: str) -> str:
     """자동 매칭 못 한 이유 - 충전함 상세에서 왜 오류인지 바로 보이게(2026-12-06)."""
     d = (depositor_name or "").strip()
-    like = d.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "_"
-    rows = db.query(models.User).filter(
-        or_(models.User.name == d, models.User.name.like(like, escape="!"))
-    ).all() if d else []
+    rows = _candidate_rows(db, d) if d else []
     active = [u.name for u in rows if name_matches(u.name, d) and u.status == "ACTIVE"]
     if len(active) > 1:
         return f"동명이인 {len(active)}명 ({', '.join(sorted(active))}) - 회원을 골라 주세요"

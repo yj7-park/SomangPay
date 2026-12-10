@@ -729,6 +729,52 @@ button:disabled, .btn:disabled, .btn-action:disabled, .btn-primary:disabled {
   pointer-events: none;
 }
 
+/* 필터 접기/펴기(2026-12-10) - 검색창 오른쪽 "필터" 버튼, 아래 .filter-panel은 .open일 때만 보인다. */
+.list-toolbar {
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
+  margin-bottom: 0.6rem;
+}
+.list-toolbar .member-search-input-wrap { flex: 1 1 auto; min-width: 0; margin-bottom: 0 !important; }
+.filter-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 0;
+  padding: 0 0.8rem;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-md);
+  background: var(--surface-1) !important;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.filter-toggle [data-icon] { font-size: 1.05rem; display: inline-flex; }
+.filter-toggle.open,
+.filter-toggle.has-active {
+  border-color: var(--btn-accent, var(--accent-cyan));
+  color: var(--btn-accent, var(--accent-cyan));
+}
+.filter-toggle-badge:empty { display: none; }
+.filter-toggle-badge {
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  border-radius: var(--radius-full);
+  background: var(--btn-accent, var(--accent-cyan));
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.15rem;
+  text-align: center;
+}
+.filter-panel { display: none; }
+.filter-panel.open { display: block; margin-bottom: 0.2rem; }
+.filter-panel #member-filter-chips,
+.filter-panel #inbox-filter-chips { margin: 0.45rem 0 0.6rem; }
+
 /* 회원 목록 필터 칩(2026-12-10): 6칸 같은 폭 한 줄, 칩 안은 이름 위 / 건수 아래 두 줄.
    전역 button min-height 42px·nowrap을 덮어써서 위아래로 뚱뚱하지 않게. */
 #member-filter-chips,
@@ -1532,7 +1578,6 @@ body[data-theme="dark"] .pending-action-banner {
   flex-shrink: 0;
 }
 #inbox-activity-feed { gap: 0.45rem; margin-bottom: 0; }
-#inbox-search-input-wrap { margin-bottom: 0.5rem; }
 
 /* "최근 처리 내역" 실시간 피드 - 이제 그냥 평범한 블록이고, 페이지(window) 스크롤이
    하단에 가까워지면 admin.js(setupActivityFeedInfiniteScroll)가 다음 페이지를 이어붙인다. */

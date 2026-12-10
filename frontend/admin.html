@@ -16,7 +16,7 @@
   <script src="/src/env-badge.js"></script>
   <script src="src/text-size.js?v=20261207_1500" data-key="admin_text_scale"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261210_1700">
+  <link rel="stylesheet" href="src/style.css?v=20261210_1800">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261208_1600">
   <script src="jsQR.min.js"></script>
   <script>
@@ -151,6 +151,7 @@
       <div id="admin-view-search" class="admin-view">
         <!-- 검색창을 돋보기 버튼 뒤 드롭다운에 숨기지 않고 상시 노출 - 회원 목록에서 가장
              자주 쓰는 조작이라 여기서만 한 번 더 누를 필요가 없어야 한다(#redesign). -->
+        <div class="list-toolbar">
         <div id="member-search-input-wrap" class="member-search-input-wrap member-search-static">
           <span class="member-search-icon" data-icon="search"></span>
           <input type="text" id="member-search-input" class="form-control" placeholder="이름 또는 연락처로 검색" oninput="renderMemberFeed()">
@@ -158,8 +159,14 @@
             <span data-icon="x"></span>
           </button>
         </div>
-        <!-- 회원 필터 칩(2026-12-10) - 하나만 고르고 다시 누르면 해제, 검색어와 같이 적용(admin.js renderMemberFilterChips) -->
-        <div class="filter-chip-row" id="member-filter-chips"></div>
+        <button type="button" class="filter-toggle" id="member-filter-toggle" onclick="toggleFilterPanel('member')" aria-expanded="false" aria-controls="member-filter-panel">
+          <span data-icon="sliders"></span><span>필터</span><span class="filter-toggle-badge" id="member-filter-badge"></span>
+        </button>
+        </div>
+        <!-- 회원 필터 칩(2026-12-10) - 평소엔 접어 두고 "필터" 버튼으로 펼친다. 하나만 고르고 다시 누르면 해제(admin.js renderMemberFilterChips) -->
+        <div class="filter-panel" id="member-filter-panel">
+          <div class="filter-chip-row" id="member-filter-chips"></div>
+        </div>
         <div class="member-feed" id="search-member-feed"></div>
       </div>
 
@@ -170,13 +177,20 @@
       <div id="admin-view-inbox" class="admin-view">
         <!-- 충전함(2026-12-10) - 사용자 관리와 같은 형태: 검색창 + 날짜 + 같은 폭 칩(이름 위/건수 아래, 하나만 고르고 다시 누르면 해제)은
              고정, 목록만 그 아래에서 스크롤된다(admin.js renderInboxActivityFeed, FIXED_HEIGHT_VIEWS). -->
+        <div class="list-toolbar">
         <div id="inbox-search-input-wrap" class="member-search-input-wrap member-search-static">
           <span class="member-search-icon" data-icon="search"></span>
-          <input type="text" id="inbox-search-input" class="form-control" placeholder="입금자명, 회원 이름, 금액으로 검색" oninput="onInboxSearchInput()">
+          <input type="text" id="inbox-search-input" class="form-control" placeholder="이름 또는 금액으로 검색" oninput="onInboxSearchInput()">
           <button type="button" class="member-search-clear-btn" onclick="clearInboxSearchInput()" title="검색어 지우기" aria-label="검색어 지우기">
             <span data-icon="x"></span>
           </button>
         </div>
+        <button type="button" class="filter-toggle" id="inbox-filter-toggle" onclick="toggleFilterPanel('inbox')" aria-expanded="false" aria-controls="inbox-filter-panel">
+          <span data-icon="sliders"></span><span>필터</span><span class="filter-toggle-badge" id="inbox-filter-badge"></span>
+        </button>
+        </div>
+        <!-- 날짜 + 상태 칩은 평소 접어 두고 "필터" 버튼으로 펼친다(2026-12-10). 걸린 조건 수는 버튼 배지로. -->
+        <div class="filter-panel" id="inbox-filter-panel">
         <div class="inbox-date-row">
           <input type="date" id="inbox-date-from" class="form-control" onchange="onInboxDateChange()" aria-label="시작 날짜">
           <span class="inbox-date-sep">~</span>
@@ -184,6 +198,7 @@
         </div>
         <div class="inbox-date-presets" id="inbox-date-presets"></div>
         <div class="filter-chip-row" id="inbox-filter-chips"></div>
+        </div>
         <div class="member-feed activity-feed" id="inbox-activity-feed"></div>
       </div>
 
@@ -984,7 +999,7 @@
   <script src="src/history-render.js?v=20260831_2306"></script>
   <script src="src/ws-client.js?v=20260904_0500"></script>
   <script src="src/guide-help.js?v=20261208_1500" data-base="guide-video/admin/" data-seen-key="admin_guide_seen"></script>
-  <script src="src/admin.js?v=20261210_1700"></script>
+  <script src="src/admin.js?v=20261210_1830"></script>
   <script src="src/pwa-install.js?v=20261208_1930" data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key="somang_admin_pwa_installed"></script>
 </body>
 </html>

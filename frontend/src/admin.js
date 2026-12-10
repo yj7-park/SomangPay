@@ -24,6 +24,8 @@ const ICON_SVGS = {
   "arrow-left": '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>',
   backspace: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9l-7-8Z"/><path d="M14.5 9.5l4 5M18.5 9.5l-4 5"/></svg>',
   trash: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/></svg>',
+  // 필터 접기/펴기 버튼(2026-12-10) - 슬라이더 모양.
+  sliders: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2" fill="var(--surface-1, #fff)"/><circle cx="15" cy="17" r="2.2" fill="var(--surface-1, #fff)"/></svg>',
   x: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   plus: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
   minus: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>',
@@ -1722,6 +1724,23 @@ function renderMemberFeedCard(u) {
   return div;
 }
 
+// 필터 접기/펴기(2026-12-10 사용자 요청 "지저분하다") - 회원 목록·충전함 모두 검색창 오른쪽 "필터" 버튼으로 칩/날짜를 펼친다.
+// 접혀 있어도 걸린 조건 수는 버튼 배지로, 결과는 목록 위 "필터 해제" 줄로 보인다.
+function toggleFilterPanel(which, open) {
+  const panel = document.getElementById(`${which}-filter-panel`);
+  const btn = document.getElementById(`${which}-filter-toggle`);
+  if (!panel) return;
+  const next = open === undefined ? !panel.classList.contains("open") : open;
+  panel.classList.toggle("open", next);
+  btn?.classList.toggle("open", next);
+  btn?.setAttribute("aria-expanded", String(next));
+}
+function setFilterBadge(which, n) {
+  const badge = document.getElementById(`${which}-filter-badge`);
+  if (badge) badge.textContent = n ? String(n) : "";
+  document.getElementById(`${which}-filter-toggle`)?.classList.toggle("has-active", !!n);
+}
+
 function clearMemberFilters() {
   memberFilter = "";
   const input = document.getElementById("member-search-input");
@@ -1784,6 +1803,7 @@ function renderMemberFeed() {
   // 칩 건수는 검색어까지 적용한 기준(검색 결과 안에서 몇 명인지)
   renderMemberFilterChips(searched);
   const chip = MEMBER_FILTERS.find(f => f[0] === memberFilter);
+  setFilterBadge("member", chip ? 1 : 0);
   const filtered = chip ? searched.filter(chip[2]) : searched;
 
   // 필터가 걸려 있으면 목록 맨 위에 "필터 해제" 버튼을 둔다(#26) - 검색 패널을 다시 열지
@@ -2065,6 +2085,7 @@ function renderInboxActivityFeed() {
   const pool = inboxSearchPool();
   renderInboxFilterSelector(pool);
   renderInboxDatePresets();
+  setFilterBadge("inbox", (dateOn ? 1 : 0) + (inboxDepositFilter ? 1 : 0));
   activityFeedMergedCache = buildDepositEvents(inboxDepositFilter, pool);
 
   feed.innerHTML = "";
@@ -2980,11 +3001,19 @@ function renderDepositDetailModal() {
 // 입금자명(꼬리 숫자 뗀 검색어)과 회원 이름의 일치도를 대략적으로 가늠한다 - 정확한
 // 문자열 유사도 알고리즘은 과하고, "완전 일치"와 "한쪽이 다른 쪽을 포함"만 구분해도
 // 자동 선택/힌트 표시엔 충분하다.
+// 로마자 이름(2026-12-10, deposit_matcher.latin_name_matches와 같은 기준) - 띄어쓰기·대소문자 무시, 입금자명 6자 이상이면 뒤 잘림 허용.
+const isLatinName = s => /[A-Za-z]{2}/.test(s || "") && !/[가-힣]/.test(s || "");
+const latinKey = s => (s || "").toUpperCase().replace(/[^A-Z]/g, "");
 function depositNameMatchQuality(name, query) {
   if (!query) return null;
   const n = (name || "").trim();
   const q = query.trim();
   if (!n) return null;
+  if (isLatinName(q)) {
+    const nk = latinKey(n), qk = latinKey(q);
+    if (nk && qk && (nk === qk || (qk.length >= 6 && nk.startsWith(qk)))) return "exact";
+    if (nk && qk && (nk.startsWith(qk) || qk.startsWith(nk))) return "similar";
+  }
   if (n === q) return "exact";
   // 동명이인 구분 꼬리(홍길동A/B/C...)는 같은 이름으로 본다 - 서버 매칭 규칙과 동일.
   if (n.length === q.length + 1 && n.startsWith(q) && /[A-Z]$/.test(n)) return "exact";
@@ -2999,7 +3028,7 @@ function bestDepositCandidate() {
   // 활성 회원끼리만 본다(backend deposit_matcher.pick_owner와 같은 규칙, 2026-12-06) - 이름이 그대로 같은
   // 활성 회원이 한 명이면 그 회원, 아니면 꼬리(A~Z)까지 맞는 활성 회원이 한 명일 때.
   const hits = users.filter(u => u.status === "ACTIVE" && depositNameMatchQuality(u.name, query) === "exact");
-  const same = hits.filter(u => (u.name || "").trim() === query);
+  const same = hits.filter(u => (u.name || "").trim() === query || (isLatinName(query) && latinKey(u.name) === latinKey(query)));
   if (same.length === 1) return same[0];
   return hits.length === 1 ? hits[0] : null;
 }
@@ -3012,7 +3041,8 @@ function renderDepositUserOptions() {
   const matchQualityRank = { exact: 2, similar: 1 };
   const matches = users
     .filter(u => u.status === "ACTIVE")
-    .filter(u => !queryLower || u.name.toLowerCase().includes(queryLower) || (u.phone || "").includes(queryLower))
+    .filter(u => !queryLower || u.name.toLowerCase().includes(queryLower) || (u.phone || "").includes(queryLower)
+      || (isLatinName(query) && latinKey(query) && latinKey(u.name).includes(latinKey(query))))
     .map(u => ({ u, quality: depositNameMatchQuality(u.name, query) }))
     .sort((a, b) => (matchQualityRank[b.quality] || 0) - (matchQualityRank[a.quality] || 0))
     // 후보를 소수로 좁혀 이 목록 자체는 스크롤 없이 한 화면에 들어오게 한다 - 모달
