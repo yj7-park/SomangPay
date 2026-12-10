@@ -516,19 +516,26 @@ async def deny_deposit(token: str, db: Session = Depends(get_db)):
         return schemas.DepositDenyInfo(amount=txn.amount, transaction_at=txn.transaction_at, state=state)
 
     user = db.get(models.User, user_id)
-    # 매칭을 풀고 "오류(매칭 안 됨)"로 돌려 관리자가 충전함에서 다시 확인하게 한다.
+    await _report_deposit_not_mine(db, txn, user_id, user.name if user else str(user_id))
+    return schemas.DepositDenyInfo(amount=txn.amount, transaction_at=txn.transaction_at, state="denied")
+
+
+async def _report_deposit_not_mine(db: Session, txn: models.BankTransaction, user_id: int, user_name: str):
+    """회원이 "내가 보낸 입금이 아니에요"라고 알림(문자 링크·회원 앱 제외 버튼 공통). 매칭을 풀고 오류로 돌려
+    관리자가 충전함 "신고"에서 진짜 주인을 찾아 처리하게 한다. 이름 없는 오류와는 member_report로 구분한다."""
     txn.status = "ERROR"
     txn.matched_user_id = None
-    txn.resolution_memo = f"{DEPOSIT_DENY_MEMO_PREFIX}({user.name if user else user_id})"
+    txn.member_report = "NOT_MINE"
+    txn.reported_by_user_id = user_id
+    txn.resolution_memo = f"{DEPOSIT_DENY_MEMO_PREFIX}({user_name})"
     db.commit()
 
     title = "본인 입금 아님 신고"
-    body = f"{user.name if user else '회원'}님이 입금자명 '{txn.depositor_name}' {txn.amount:,}원은 본인 입금이 아니라고 알렸습니다"
+    body = f"{user_name}님이 입금자명 '{txn.depositor_name}' {txn.amount:,}원은 본인 입금이 아니라고 알렸습니다"
     await notify_admins(["deposit_queue", "stats", "deposits"])
     await notify_user(user_id, ["me", "deposits"])
     send_push_to_admins(db, title, body, category="deposit_error", entity_id=txn.id)
     await notify_admins_alert(title, body, category="deposit_error", entity_id=txn.id)
-    return schemas.DepositDenyInfo(amount=txn.amount, transaction_at=txn.transaction_at, state="denied")
 
 
 def _run_deposit_reminders() -> int:
@@ -1775,6 +1782,9 @@ def _bank_txn_response(db: Session, txn: "models.BankTransaction") -> schemas.Ba
     if txn.resolved_by_admin_id:
         a = db.query(models.User).filter(models.User.id == txn.resolved_by_admin_id).first()
         res.resolved_by_admin_name = a.name if a else None
+    if txn.reported_by_user_id:
+        r = db.get(models.User, txn.reported_by_user_id)
+        res.reported_by_user_name = r.name if r else None
     return res
 
 @app.get("/api/settings/charge-guide", response_model=schemas.ChargeGuideResponse)
@@ -1851,6 +1861,38 @@ async def claim_bank_transaction(
         message=f"{txn.amount:,}원이 충전되었습니다.",
         new_balance=wallet.credit_balance,
     )
+
+NOT_CHARGE_MEMO = "회원이 충전 건 아님으로 표시"
+
+
+@app.post("/api/bank-transactions/{txn_id}/exclude", response_model=schemas.DepositClaimResult)
+async def exclude_bank_transaction(
+    txn_id: int,
+    req: schemas.BankTransactionExclude,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(require_user_auth),
+):
+    """회원이 충전 대기 입금을 제외한다(2026-12-10). 그 입금이 매칭된 본인만 할 수 있다(가족이 대신 못 함).
+    NOT_MINE: 내가 보낸 돈이 아님 → 오류 + 관리자 신고 알림. NOT_CHARGE: 내가 보냈지만 충전 건 아님 → 기타(알림 없음)."""
+    txn = db.query(models.BankTransaction).filter(models.BankTransaction.id == txn_id).with_for_update().first()
+    if not txn or txn.matched_user_id != user.id:
+        raise HTTPException(status_code=404, detail="입금 건을 찾을 수 없습니다.")
+    if txn.status != "PENDING":
+        raise HTTPException(status_code=400, detail="이미 처리되었거나 처리할 수 없는 입금 건입니다.")
+
+    if req.kind == "NOT_MINE":
+        await _report_deposit_not_mine(db, txn, user.id, user.name)
+        return schemas.DepositClaimResult(success=True, message="관리자에게 알렸어요. 확인 후 처리할게요.", new_balance=None)
+
+    txn.status = "OTHER"
+    txn.member_report = "NOT_CHARGE"
+    txn.reported_by_user_id = user.id
+    txn.resolution_memo = NOT_CHARGE_MEMO
+    txn.resolved_at = datetime.datetime.utcnow()
+    db.commit()
+    await notify_admins(["deposit_queue", "stats"])
+    await notify_user(user.id, ["me", "deposits"])
+    return schemas.DepositClaimResult(success=True, message="충전 대기에서 뺐어요.", new_balance=None)
 
 # ================= 관리자 - 계좌 입금 (충전함) =================
 
@@ -2008,6 +2050,36 @@ async def admin_mark_bank_transaction_other(
     db.refresh(txn)
 
     await notify_admins(["deposit_queue", "stats"])
+    return _bank_txn_response(db, txn)
+
+
+@app.post("/api/admin/bank-transactions/{txn_id}/reopen", response_model=schemas.BankTransactionResponse)
+async def admin_reopen_bank_transaction(
+    txn_id: int,
+    db: Session = Depends(get_db),
+    admin: models.User = Depends(require_admin_auth),
+):
+    """기타(OTHER) 처리된 입금을 되돌린다(2026-12-10) - 회원이 "충전 건 아님"을 잘못 눌렀거나 관리자가 잘못 기타 처리한 경우.
+    매칭된 활성 회원이 있으면 그 회원의 충전 대기로, 없으면 오류로 돌아가 다시 처리한다."""
+    txn = db.query(models.BankTransaction).filter(models.BankTransaction.id == txn_id).with_for_update().first()
+    if not txn:
+        raise HTTPException(status_code=404, detail="은행거래를 찾을 수 없습니다.")
+    if txn.status != "OTHER":
+        raise HTTPException(status_code=400, detail="기타 처리된 입금만 되돌릴 수 있어요.")
+
+    owner = db.get(models.User, txn.matched_user_id) if txn.matched_user_id else None
+    txn.status = "PENDING" if owner and owner.status == "ACTIVE" else "ERROR"
+    txn.member_report = None
+    txn.reported_by_user_id = None
+    txn.resolved_by_admin_id = None
+    txn.resolved_at = None
+    txn.resolution_memo = None if txn.status == "PENDING" else "관리자가 기타 처리를 되돌림"
+    db.commit()
+    db.refresh(txn)
+
+    await notify_admins(["deposit_queue", "stats"])
+    if txn.status == "PENDING":
+        await notify_user(txn.matched_user_id, ["me", "deposits"])
     return _bank_txn_response(db, txn)
 
 @app.get("/api/histories/deposits", response_model=List[schemas.DepositHistoryResponse])

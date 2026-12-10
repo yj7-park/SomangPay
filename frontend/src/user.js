@@ -1637,10 +1637,14 @@ function renderPendingDepositCard() {
   const more = pending.length > 1 ? ` · 외 ${pending.length - 1}건` : "";
   const when = formatDateTimeKST(d.created_at);
 
+  // 제외(2026-12-10)는 그 입금이 매칭된 본인에게만 - 가족 입금은 본인이 판단할 수 없다(서버도 본인만 허용).
+  const canExclude = loggedInUser && d.matched_user_id === loggedInUser.id;
+  const excludeBtn = canExclude
+    ? `<button type="button" class="ucp-exclude" onclick="openDepositExclude(${d.id})">제외</button>` : "";
   const head = armed
     ? `<div class="ucp-when">입금 확인 · ${when}</div>
        <div class="ucp-title">${amount}원을 충전할까요?</div>`
-    : `<div class="ucp-when">${amount}원 입금 확인 · ${when}${more}</div>
+    : `<div class="ucp-when-row"><div class="ucp-when">${amount}원 입금 확인 · ${when}${more}</div>${excludeBtn}</div>
        <div class="ucp-title">충전을 완료해 주세요</div>`;
   const actions = armed
     ? `<div class="ucp-actions">
@@ -1696,6 +1700,59 @@ async function confirmPendingDeposit(id, btn) {
     console.error("confirmPendingDeposit error:", err);
     await showAlertModal("서버 연결에 실패했습니다.");
     btn.disabled = false;
+  }
+}
+
+// ============ 충전 대기 제외(2026-12-10) ============
+// 계좌이체를 아직 다른 용도(헌금 등)와 병행하고 있어서 충전할 대상이 아닌 입금도 충전 대기에 뜬다.
+// ① 내가 보낸 돈이 아님 → 관리자에게 "본인 입금 아님 신고"(충전함 "신고"), ② 내가 보냈지만 충전 건 아님 → 기타로 정리.
+let _excludeDepositId = null;
+
+function openDepositExclude(id) {
+  const d = _myDeposits.find(x => x.id === id);
+  if (!d) return;
+  _excludeDepositId = id;
+  const amt = document.getElementById("deposit-exclude-amount");
+  if (amt) amt.textContent = `${d.amount.toLocaleString()}원 · ${formatDateTimeKST(d.created_at)}`;
+  showModal("deposit-exclude-modal");
+}
+
+function closeDepositExclude() {
+  _excludeDepositId = null;
+  hideModal("deposit-exclude-modal");
+}
+
+async function submitDepositExclude(kind) {
+  const id = _excludeDepositId;
+  const d = _myDeposits.find(x => x.id === id);
+  if (!d) { closeDepositExclude(); return; }
+  hideModal("deposit-exclude-modal");
+  const amount = d.amount.toLocaleString();
+  const msg = kind === "NOT_MINE"
+    ? `${amount}원은 내가 보낸 돈이 아니라고 관리자에게 알릴까요?\n\n제외하면 이 입금은 충전할 수 없어요. 관리자가 실제로 보낸 사람을 찾아 처리해요.`
+    : `${amount}원을 충전하지 않고 제외할까요?\n\n제외하면 이 입금은 충전할 수 없어요. 잘못 눌렀다면 교회 사무실에 말씀해 주세요.`;
+  const ok = await showConfirmModal(msg, "정말 제외할까요?");
+  if (!ok) { _excludeDepositId = null; return; }
+  try {
+    const res = await authFetch(`${API_BASE}/bank-transactions/${id}/exclude`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      await showAlertModal(`제외하지 못했어요: ${data.detail || "오류 발생"}`);
+      return;
+    }
+    _myDeposits = _myDeposits.filter(x => x.id !== id);
+    renderPendingDepositCard();
+    await loadMyDeposits();
+    await showAlertModal(data.message || "제외했어요.");
+  } catch (err) {
+    console.error("submitDepositExclude error:", err);
+    await showAlertModal("서버 연결에 실패했습니다.");
+  } finally {
+    _excludeDepositId = null;
   }
 }
 

@@ -167,6 +167,8 @@ class BankTransaction(Base):
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     reminder_sent_at = Column(DateTime, nullable=True) # 미완료 충전 안내 문자 보낸 시각(services/deposit_reminder.py, 건당 1회)
     wallet_user_id = Column(Integer, nullable=True, index=True) # 실제로 충전된 잔액 주인(가족 구성원 입금이면 대표자). NULL이면 matched_user_id
+    member_report = Column(String(20), nullable=True) # 회원 제외 표시: NOT_MINE(본인 입금 아님 신고 → ERROR) / NOT_CHARGE(충전 건 아님 → OTHER)
+    reported_by_user_id = Column(Integer, nullable=True) # 제외를 누른 회원(NOT_MINE이면 매칭이 풀리므로 여기에만 남는다)
 
     matched_user = relationship("User", foreign_keys=[matched_user_id])
 

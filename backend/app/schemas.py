@@ -355,9 +355,16 @@ class BankTransactionResponse(BaseModel):
     resolved_by_admin_name: Optional[str] = None
     resolved_at: Optional[UTCDatetime] = None
     created_at: UTCDatetime
+    member_report: Optional[str] = None  # NOT_MINE(본인 입금 아님 신고) / NOT_CHARGE(충전 건 아님)
+    reported_by_user_id: Optional[int] = None
+    reported_by_user_name: Optional[str] = None
 
     class Config:
         from_attributes = True
+
+class BankTransactionExclude(BaseModel):
+    """회원이 충전 대기 입금을 제외: NOT_MINE(내가 보낸 돈 아님) / NOT_CHARGE(내가 보냈지만 충전 건 아님)."""
+    kind: str = Field(pattern="^(NOT_MINE|NOT_CHARGE)$")
 
 class BankTransactionAdminResolve(BaseModel):
     """관리자가 대기/오류 상태 입금 건에 회원을 지정해 대신 충전 완료 처리."""

@@ -696,7 +696,9 @@ function consumeUrlDeepLink() {
 async function routeNotificationDeepLink(category, entityId) {
   if (category === "deposit_error" || category === "deposit_credited") {
     await loadBankTransactions();
-    switchAdminView("inbox", category === "deposit_error" ? "ERROR" : "ALL");
+    const target = entityId != null ? bankTransactions.find(t => t.id === entityId) : null;
+    const errFilter = target && isDepositReport(target) ? "REPORT" : "ERROR";
+    switchAdminView("inbox", category === "deposit_error" ? errFilter : "ALL");
     if (entityId != null) openDepositDetailModal(entityId);
   } else if (category === "payment" && entityId != null) {
     await loadAdminUsers();
@@ -1842,14 +1844,24 @@ const DEPOSIT_STATUS_META = {
 // 완료는 회원 본인 확정(CREDITED)과 관리자 대신 처리(CREDITED_MANUAL)를 합쳐 센다. 비활성
 // (INACTIVE, #inactive)은 비활성 회원과 매칭된 입금 - 아무 처리 없이 남겨 두는 건이라 오류와 따로 둔다.
 // 관리자가 사유를 남겨 종결한 "기타"(OTHER)는 전체에서만 보인다.
-const INBOX_FILTERS = ["ALL", "PENDING", "ERROR", "DONE", "INACTIVE"];
-const INBOX_FILTER_LABEL = { ALL: "전체", PENDING: "대기", ERROR: "오류", DONE: "완료", INACTIVE: "비활성" };
-const INBOX_FILTER_STATUSES = {
-  PENDING: ["PENDING"],
-  ERROR: ["ERROR"],
-  DONE: ["CREDITED", "CREDITED_MANUAL"],
-  INACTIVE: ["INACTIVE"],
+// 신고(2026-12-10): 회원이 "내가 보낸 돈이 아니에요"로 돌려보낸 오류(member_report NOT_MINE) - 이름이 안 맞아 생긴
+// 오류와 따로 본다(관리자가 실제로 보낸 사람을 찾아야 하는 건). 오류 칩엔 신고 건을 뺀다.
+const INBOX_FILTERS = ["ALL", "PENDING", "ERROR", "REPORT", "DONE", "INACTIVE"];
+const INBOX_FILTER_LABEL = { ALL: "전체", PENDING: "대기", ERROR: "오류", REPORT: "신고", DONE: "완료", INACTIVE: "비활성" };
+const isDepositReport = t => t.status === "ERROR" && t.member_report === "NOT_MINE";
+const INBOX_FILTER_TEST = {
+  PENDING: t => t.status === "PENDING",
+  ERROR: t => t.status === "ERROR" && !isDepositReport(t),
+  REPORT: isDepositReport,
+  DONE: t => t.status === "CREDITED" || t.status === "CREDITED_MANUAL",
+  INACTIVE: t => t.status === "INACTIVE",
 };
+// 상태 배지: 신고 건은 "신고", 회원이 충전 아님으로 뺀 기타는 "기타(회원)".
+function depositStatusMeta(t) {
+  if (isDepositReport(t)) return { text: "신고", cls: "status-rejected" };
+  if (t.status === "OTHER" && t.member_report === "NOT_CHARGE") return { text: "기타(회원)", cls: "status-other" };
+  return DEPOSIT_STATUS_META[t.status] || { text: t.status, cls: "status-pending" };
+}
 let inboxDepositFilter = "ALL";
 
 function selectInboxFilter(filter) {
@@ -1866,11 +1878,11 @@ function renderInboxFilterSelector() {
   const counts = { ALL: bankTransactions.length };
   for (const f of INBOX_FILTERS) {
     if (f === "ALL") continue;
-    counts[f] = bankTransactions.filter(t => INBOX_FILTER_STATUSES[f].includes(t.status)).length;
+    counts[f] = bankTransactions.filter(INBOX_FILTER_TEST[f]).length;
   }
 
   row.innerHTML = INBOX_FILTERS.map(f => `
-    <button type="button" class="filter-chip ${f === "ERROR" ? "filter-chip-danger" : f === "PENDING" ? "filter-chip-amber" : ""} ${f === inboxDepositFilter ? "active" : ""}" onclick="selectInboxFilter('${f}')">
+    <button type="button" class="filter-chip ${f === "ERROR" || f === "REPORT" ? "filter-chip-danger" : f === "PENDING" ? "filter-chip-amber" : ""} ${f === inboxDepositFilter ? "active" : ""}" onclick="selectInboxFilter('${f}')">
       ${INBOX_FILTER_LABEL[f]}<span class="filter-chip-count">${counts[f]}</span>
     </button>
   `).join('');
@@ -1878,13 +1890,13 @@ function renderInboxFilterSelector() {
 
 function buildDepositEvents(filter = inboxDepositFilter) {
   return bankTransactions
-    .filter(t => filter === "ALL" || (INBOX_FILTER_STATUSES[filter] || [filter]).includes(t.status))
+    .filter(t => filter === "ALL" || (INBOX_FILTER_TEST[filter] ? INBOX_FILTER_TEST[filter](t) : t.status === filter))
     .map(t => {
     // "SIM_" 접두사(processDepositDetection 참고)는 수신 시뮬레이션 버튼으로 등록된 테스트
     // 건이다 - 실제 입금과 겉모습이 똑같으면 관리자가 실제 수신으로 착각할 수 있어(실제로
     // 겪은 문제) 목록에서부터 표시를 다르게 한다.
     const isSimulated = (t.external_txn_id || "").startsWith("SIM_");
-    const meta = DEPOSIT_STATUS_META[t.status] || { text: t.status, cls: "status-pending" };
+    const meta = depositStatusMeta(t);
     const name = t.matched_user_name || t.depositor_name;
     return {
       id: t.id,
@@ -2829,7 +2841,7 @@ function renderDepositDetailModal() {
   document.getElementById("dd-transaction-at").innerText = formatDateTimeKST(t.transaction_at);
   document.getElementById("dd-txn-id").innerText = t.external_txn_id;
 
-  const meta = DEPOSIT_STATUS_META[t.status] || { text: t.status, cls: "status-pending" };
+  const meta = depositStatusMeta(t);
   const statusEl = document.getElementById("dd-status");
   statusEl.innerText = meta.text;
   statusEl.className = `activity-status ${meta.cls}`;
@@ -2838,10 +2850,16 @@ function renderDepositDetailModal() {
 
   const infoBox = document.getElementById("dd-resolution-info");
   const infoLines = [];
+  if (isDepositReport(t)) {
+    infoLines.push(`<strong style="color: var(--accent-danger);">${escapeHtml(t.reported_by_user_name || "회원")}님이 본인 입금이 아니라고 신고했어요.</strong> 실제로 보낸 사람을 찾아 충전 처리해 주세요.`);
+  }
+  if (t.status === "OTHER" && t.member_report === "NOT_CHARGE") {
+    infoLines.push(`${escapeHtml(t.reported_by_user_name || "회원")}님이 직접 보냈지만 충전할 돈이 아니라고 표시했어요.`);
+  }
   if (t.matched_user_name) infoLines.push(`매칭 회원: ${escapeHtml(t.matched_user_name)}`);
   if (t.resolved_by_admin_name) infoLines.push(`처리자: ${escapeHtml(t.resolved_by_admin_name)}`);
   if (t.resolved_at) infoLines.push(`처리 시각: ${formatDateTimeKST(t.resolved_at)}`);
-  if (t.resolution_memo) infoLines.push(`메모: ${escapeHtml(t.resolution_memo)}`);
+  if (t.resolution_memo && !t.member_report) infoLines.push(`메모: ${escapeHtml(t.resolution_memo)}`);
   if (t.status === "INACTIVE") infoLines.push("비활성 회원 앞으로 들어온 입금이라 충전하지 않고 그대로 둡니다(회원을 활성화해도 되살리지 않음).");
   if (infoLines.length > 0) {
     infoBox.style.display = "block";
@@ -2854,6 +2872,8 @@ function renderDepositDetailModal() {
   const resolvable = t.status === "PENDING" || t.status === "ERROR";
   resolveSection.style.display = resolvable ? "block" : "none";
   document.getElementById("dd-action-btn").style.display = resolvable ? "" : "none";
+  // 기타 건은 되돌리기(2026-12-10) - 회원/관리자가 잘못 기타로 뺀 경우. 매칭 회원이 있으면 그 회원 충전 대기로.
+  document.getElementById("dd-reopen-btn").style.display = t.status === "OTHER" ? "" : "none";
   if (resolvable) {
     // "매칭 오류"의 존재 이유가 입금자명인데 후보 목록이 빈 채로 시작했다 - 입금자명(동명이인
     // 구분용 꼬리 숫자는 떼고)으로 검색을 미리 채워 유사 회원이 바로 뜨게 한다.
@@ -2865,7 +2885,8 @@ function renderDepositDetailModal() {
     // 빈 채로 시작한다").
     // 자동 선택은 이름 규칙(이름 그대로 또는 꼬리 A~Z)에 맞는 활성 회원이 딱 한 명일 때만 -
     // 서버 자동 매칭(deposit_matcher.find_depositor_match)과 같은 기준이다.
-    if (!_depositDetailSelectedUserId) {
+    // 신고 건은 이름이 맞는 회원(= 신고한 본인)이 바로 아닌 사람이라 자동 선택하지 않는다.
+    if (!_depositDetailSelectedUserId && !isDepositReport(t)) {
       const best = bestDepositCandidate();
       if (best) _depositDetailSelectedUserId = best.id;
     }
@@ -2924,7 +2945,8 @@ function renderDepositUserOptions() {
 
   box.innerHTML = matches.map(({ u, quality }) => {
     const selected = u.id === _depositDetailSelectedUserId;
-    const hint = quality === "exact" ? "이름 일치" : quality === "similar" ? "이름 유사" : "";
+    const reporter = isDepositReport(_depositDetailTxn) && u.id === _depositDetailTxn.reported_by_user_id;
+    const hint = reporter ? "신고한 회원" : quality === "exact" ? "이름 일치" : quality === "similar" ? "이름 유사" : "";
     return `
       <div onclick="selectDepositUser(${u.id})" style="display:flex; align-items:center; gap: 0.6rem; padding: 0.5rem 0.7rem; border-radius: 8px; cursor:pointer; background: ${selected ? "rgba(16,185,129,0.15)" : "var(--surface-2)"}; border: 1px solid ${selected ? "var(--accent-emerald)" : "transparent"};">
         <span style="flex: 1 1 auto; min-width: 0;">
@@ -3026,6 +3048,29 @@ async function submitDepositMarkOther(btn) {
       loadStatsSummary();
     } catch (err) {
       console.error("submitDepositMarkOther error:", err);
+    }
+  });
+}
+
+async function submitDepositReopen(btn) {
+  const t = _depositDetailTxn;
+  if (!t) return;
+  const target = t.matched_user_name ? `${t.matched_user_name}님의 충전 대기로` : "처리 대기(오류)로";
+  if (!(await showConfirmModal(`기타 처리를 취소하고 ${target} 되돌릴까요?`, "되돌리기"))) return;
+  await withButtonLock(btn, async () => {
+    try {
+      const res = await adminFetch(`${API_BASE}/admin/bank-transactions/${t.id}/reopen`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        await showAlertModal(`되돌리기 실패: ${data.detail || '오류 발생'}`);
+        return;
+      }
+      closeDepositDetailModal();
+      showToast(data.status === "PENDING" ? `${data.matched_user_name || "회원"}님의 충전 대기로 되돌렸어요.` : "처리 대기(오류)로 되돌렸어요.");
+      loadBankTransactions();
+      loadStatsSummary();
+    } catch (err) {
+      console.error("submitDepositReopen error:", err);
     }
   });
 }

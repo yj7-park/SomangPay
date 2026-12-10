@@ -28,7 +28,7 @@
   <script src="/src/env-badge.js"></script>
   <script src="src/text-size.js?v=20261207_1500" data-key="user_text_scale"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261208_1700">
+  <link rel="stylesheet" href="src/style.css?v=20261210_1500">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261207_2300">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -471,6 +471,25 @@
     </div>
   </div>
 
+  <!-- 충전 대기 제외(2026-12-10, user.js openDepositExclude) -->
+  <div id="deposit-exclude-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-box-large deposit-exclude-box" style="max-width: 400px;">
+      <h2 style="font-size: 1.3rem; color: var(--text-main); margin-bottom: 0.3rem;">이 입금을 제외할까요?</h2>
+      <p id="deposit-exclude-amount" style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 1rem;"></p>
+      <button type="button" class="deposit-exclude-option" onclick="submitDepositExclude('NOT_MINE')">
+        <strong>내가 보낸 돈이 아니에요</strong>
+        <span>내 이름으로 들어왔지만 제가 이체하지 않았어요. 관리자에게 알려요.</span>
+      </button>
+      <button type="button" class="deposit-exclude-option" onclick="submitDepositExclude('NOT_CHARGE')">
+        <strong>내가 보냈지만 충전할 돈이 아니에요</strong>
+        <span>헌금 등 소망페이 충전이 아닌 다른 용도로 보냈어요.</span>
+      </button>
+      <div class="modal-footer">
+        <button class="btn-action" style="background: var(--surface-1); color: var(--text-main);" onclick="closeDepositExclude()">닫기</button>
+      </div>
+    </div>
+  </div>
+
   <div id="generic-confirm-modal" class="modal-overlay" style="display: none;">
     <div class="modal-box-large" style="max-width: 400px;">
       <h2 id="generic-confirm-title" style="font-size: 1.3rem; color: var(--text-main); margin-bottom: 0.8rem;">확인</h2>
@@ -488,7 +507,7 @@
   <script src="src/history-render.js?v=20260831_2306"></script>
   <script src="src/ws-client.js?v=20260904_0500"></script>
   <script src="src/guide-help.js?v=20261208_1300"></script>
-  <script src="src/user.js?v=20261208_1900"></script>
+  <script src="src/user.js?v=20261210_1500"></script>
   <script src="src/pwa-install.js?v=20261208_1930"></script>
   <script src="src/vp-debug.js?v=20261116_1400"></script>
 </body>

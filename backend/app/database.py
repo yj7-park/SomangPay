@@ -329,6 +329,14 @@ def _migrate_and_seed():
             ALTER TABLE bank_transactions ADD COLUMN IF NOT EXISTS wallet_user_id INTEGER;
             CREATE INDEX IF NOT EXISTS ix_bank_transactions_wallet_user_id ON bank_transactions (wallet_user_id);
         """, "family columns")
+        # 회원이 앱에서 입금을 "제외"한 표시(2026-12-10): NOT_MINE = 본인 입금 아님 신고(ERROR, 관리자 확인),
+        # NOT_CHARGE = 본인 이체지만 충전 건 아님(OTHER). 예전 문자 링크 신고(메모 접두어)도 NOT_MINE으로 옮긴다.
+        _run_migration_step(db, """
+            ALTER TABLE bank_transactions ADD COLUMN IF NOT EXISTS member_report VARCHAR(20);
+            ALTER TABLE bank_transactions ADD COLUMN IF NOT EXISTS reported_by_user_id INTEGER;
+            UPDATE bank_transactions SET member_report = 'NOT_MINE'
+             WHERE member_report IS NULL AND resolution_memo LIKE '회원이 본인 입금 아님으로 알림%';
+        """, "bank_transactions member report")
         if not is_sqlite:
             try:
                 _add_password_set_column(db)

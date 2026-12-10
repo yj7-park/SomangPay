@@ -729,7 +729,38 @@ button:disabled, .btn:disabled, .btn-action:disabled, .btn-primary:disabled {
   pointer-events: none;
 }
 
-#member-filter-chips { margin: 0.6rem 0 0.8rem; flex-wrap: wrap !important; overflow-x: visible !important; row-gap: 0.4rem; }
+/* 회원 목록 필터 칩(2026-12-10): 6칸 같은 폭 한 줄, 칩 안은 이름 위 / 건수 아래 두 줄.
+   전역 button min-height 42px·nowrap을 덮어써서 위아래로 뚱뚱하지 않게. */
+#member-filter-chips {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.35rem;
+  margin: 0.6rem 0 0.8rem;
+}
+@media (max-width: 330px) {
+  #member-filter-chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+#member-filter-chips .filter-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  min-height: 0;
+  min-width: 0;
+  padding: 0.35rem 0.15rem;
+  border-radius: 0.7rem;
+  font-size: 0.78rem;
+  line-height: 1.2;
+}
+#member-filter-chips .filter-chip-count {
+  padding: 0;
+  background: none;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+#member-filter-chips .filter-chip.active .filter-chip-count { background: none; }
 /* 충전함 상태 필터 칩 - 값이 3개뿐이라 드롭다운 대신 상시 노출 칩으로(#redesign, admin.js의
    renderInboxFilterSelector 참고). 각 칩 안의 건수 배지가 대기(amber)/오류(danger) 상태의
    심각도를 색으로 먼저 보여주고, 칩 자체가 눌려있으면(현재 필터) 그 색이 액센트로 바뀐다. */
@@ -741,27 +772,22 @@ button:disabled, .btn:disabled, .btn-action:disabled, .btn-primary:disabled {
 }
 /* 충전함 필터는 칩이 5개(전체/대기/오류/완료/비활성, #inactive)라 폰에서 두 줄로 꺾였다 -
    한 줄로 두고 넘치면 가로로 밀어 본다. */
-#inbox-filter-chips,
-#member-filter-chips {
+#inbox-filter-chips {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
 }
-#inbox-filter-chips::-webkit-scrollbar,
-#member-filter-chips::-webkit-scrollbar {
+#inbox-filter-chips::-webkit-scrollbar {
   display: none;
 }
-#inbox-filter-chips .filter-chip,
-#member-filter-chips .filter-chip {
+#inbox-filter-chips .filter-chip {
   flex-shrink: 0;
 }
 @media (max-width: 420px) {
-  #inbox-filter-chips,
-  #member-filter-chips {
+  #inbox-filter-chips {
     gap: 0.35rem;
   }
-  #inbox-filter-chips .filter-chip,
-  #member-filter-chips .filter-chip {
+  #inbox-filter-chips .filter-chip {
     padding: 0.38rem 0.5rem;
     gap: 0.25rem;
     font-size: 0.76rem;
@@ -2111,6 +2137,47 @@ body[data-theme="dark"] .pending-action-banner {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 충전 대기 제외 버튼(2026-12-10) - 입금 안내 줄 오른쪽 작은 테두리 버튼. */
+.ucp-when-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: auto;
+  min-width: 0;
+}
+.ucp-when-row .ucp-when { margin-bottom: 0; min-width: 0; }
+.ucp-exclude {
+  flex-shrink: 0;
+  min-height: 0;
+  padding: 0.15rem 0.6rem;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.deposit-exclude-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  width: 100%;
+  min-height: 0;
+  margin-bottom: 0.6rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-md);
+  background: var(--surface-1) !important;
+  color: var(--text-main);
+  text-align: left;
+  white-space: normal !important;
+}
+.deposit-exclude-option strong { font-size: 1rem; font-weight: 700; }
+.deposit-exclude-option span { font-size: 0.82rem; font-weight: 400; color: var(--text-muted); white-space: normal; }
 .ucp-title {
   font-size: 1.3rem;
   font-weight: 700;
