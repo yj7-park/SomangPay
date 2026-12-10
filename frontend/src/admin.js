@@ -964,10 +964,10 @@ function switchAdminView(viewName, inboxFilter) {
     if (viewName === "kiosk") { renderKioskList(); loadKiosks(); startKioskListPolling(); }
     if (viewName === "settings") { refreshAdminPushButtonUI(); refreshSmsSettings(); loadAdminAuthSettings(); }
     if (viewName === "inbox") {
-      if (inboxFilter) inboxDepositFilter = inboxFilter;
+      if (inboxFilter) inboxDepositFilter = inboxFilter === "ALL" ? "" : inboxFilter;
       activityFeedLimit = ACTIVITY_PAGE_SIZE;
-      renderInboxFilterSelector();
       renderInboxActivityFeed();
+      updateFixedViewLayoutMetrics();
     }
   }
 }
@@ -990,6 +990,7 @@ function switchAdminView(viewName, inboxFilter) {
 // 바깥 스크롤이 살짝 생기는 문제가 있었다(테스트 렌더로 확인).
 const FIXED_HEIGHT_VIEWS = [
   { id: "admin-view-search", cssVar: "--search-view-h" },
+  { id: "admin-view-inbox", cssVar: "--inbox-view-h" },
 ];
 
 function updateFixedViewLayoutMetrics() {
@@ -1846,51 +1847,123 @@ const DEPOSIT_STATUS_META = {
 // 관리자가 사유를 남겨 종결한 "기타"(OTHER)는 전체에서만 보인다.
 // 신고(2026-12-10): 회원이 "내가 보낸 돈이 아니에요"로 돌려보낸 오류(member_report NOT_MINE) - 이름이 안 맞아 생긴
 // 오류와 따로 본다(관리자가 실제로 보낸 사람을 찾아야 하는 건). 오류 칩엔 신고 건을 뺀다.
-const INBOX_FILTERS = ["ALL", "PENDING", "ERROR", "REPORT", "DONE", "INACTIVE"];
-const INBOX_FILTER_LABEL = { ALL: "전체", PENDING: "대기", ERROR: "오류", REPORT: "신고", DONE: "완료", INACTIVE: "비활성" };
+// 충전함 칩(2026-12-10, 사용자 관리와 같은 방식): 하나만 고르고 다시 누르면 해제(= 전체). "전체" 칩은 없고 기타도 칩으로 둔다.
+// 신고 = 회원이 "내가 보낸 돈이 아니에요"로 돌려보낸 오류(member_report NOT_MINE) - 이름이 안 맞아 생긴 오류와 따로 본다.
 const isDepositReport = t => t.status === "ERROR" && t.member_report === "NOT_MINE";
-const INBOX_FILTER_TEST = {
-  PENDING: t => t.status === "PENDING",
-  ERROR: t => t.status === "ERROR" && !isDepositReport(t),
-  REPORT: isDepositReport,
-  DONE: t => t.status === "CREDITED" || t.status === "CREDITED_MANUAL",
-  INACTIVE: t => t.status === "INACTIVE",
-};
+const INBOX_FILTERS = [
+  ["PENDING", "대기", t => t.status === "PENDING", "amber"],
+  ["ERROR", "오류", t => t.status === "ERROR" && !isDepositReport(t), "danger"],
+  ["REPORT", "신고", isDepositReport, "danger"],
+  ["DONE", "완료", t => t.status === "CREDITED" || t.status === "CREDITED_MANUAL", ""],
+  ["OTHER", "기타", t => t.status === "OTHER", ""],
+  ["INACTIVE", "비활성", t => t.status === "INACTIVE", ""],
+];
 // 상태 배지: 신고 건은 "신고", 회원이 충전 아님으로 뺀 기타는 "기타(회원)".
 function depositStatusMeta(t) {
   if (isDepositReport(t)) return { text: "신고", cls: "status-rejected" };
   if (t.status === "OTHER" && t.member_report === "NOT_CHARGE") return { text: "기타(회원)", cls: "status-other" };
   return DEPOSIT_STATUS_META[t.status] || { text: t.status, cls: "status-pending" };
 }
-let inboxDepositFilter = "ALL";
+let inboxDepositFilter = ""; // "" = 전체(칩 안 고름). 예전 호출의 "ALL"도 전체로 본다.
 
 function selectInboxFilter(filter) {
-  inboxDepositFilter = filter;
+  inboxDepositFilter = inboxDepositFilter === filter ? "" : filter;
   activityFeedLimit = ACTIVITY_PAGE_SIZE;
-  renderInboxFilterSelector();
   renderInboxActivityFeed();
 }
 
-function renderInboxFilterSelector() {
-  const row = document.getElementById("inbox-filter-chips");
-  if (!row) return;
-
-  const counts = { ALL: bankTransactions.length };
-  for (const f of INBOX_FILTERS) {
-    if (f === "ALL") continue;
-    counts[f] = bankTransactions.filter(INBOX_FILTER_TEST[f]).length;
-  }
-
-  row.innerHTML = INBOX_FILTERS.map(f => `
-    <button type="button" class="filter-chip ${f === "ERROR" || f === "REPORT" ? "filter-chip-danger" : f === "PENDING" ? "filter-chip-amber" : ""} ${f === inboxDepositFilter ? "active" : ""}" onclick="selectInboxFilter('${f}')">
-      ${INBOX_FILTER_LABEL[f]}<span class="filter-chip-count">${counts[f]}</span>
-    </button>
-  `).join('');
+// 검색어 + 날짜(KST, 입금 등록 시각 기준)까지 적용한 목록 - 칩 건수도 이 안에서 센다.
+function kstDateStr(iso) {
+  return new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }); // YYYY-MM-DD
+}
+function inboxSearchPool() {
+  const q = (document.getElementById("inbox-search-input")?.value || "").trim().toLowerCase();
+  const qDigits = q.replace(/[,원\s]/g, "");
+  const from = document.getElementById("inbox-date-from")?.value || "";
+  const to = document.getElementById("inbox-date-to")?.value || "";
+  return bankTransactions.filter(t => {
+    if (from || to) {
+      const d = kstDateStr(t.created_at);
+      if (from && d < from) return false;
+      if (to && d > to) return false;
+    }
+    if (!q) return true;
+    const hay = [t.depositor_name, t.matched_user_name, t.reported_by_user_name, t.resolution_memo].filter(Boolean).join(" ").toLowerCase();
+    if (hay.includes(q)) return true;
+    return /^\d+$/.test(qDigits) && String(t.amount).includes(qDigits);
+  });
 }
 
-function buildDepositEvents(filter = inboxDepositFilter) {
-  return bankTransactions
-    .filter(t => filter === "ALL" || (INBOX_FILTER_TEST[filter] ? INBOX_FILTER_TEST[filter](t) : t.status === filter))
+function renderInboxFilterSelector(pool = inboxSearchPool()) {
+  const row = document.getElementById("inbox-filter-chips");
+  if (!row) return;
+  row.innerHTML = INBOX_FILTERS.map(([key, label, fn, tone]) => `
+    <button type="button" class="filter-chip ${tone ? `filter-chip-${tone}` : ""} ${key === inboxDepositFilter ? "active" : ""}" onclick="selectInboxFilter('${key}')">
+      ${label}<span class="filter-chip-count">${pool.filter(fn).length.toLocaleString()}</span>
+    </button>`).join("");
+}
+
+function onInboxSearchInput() {
+  activityFeedLimit = ACTIVITY_PAGE_SIZE;
+  renderInboxActivityFeed();
+}
+function clearInboxSearchInput() {
+  const input = document.getElementById("inbox-search-input");
+  if (!input) return;
+  input.value = "";
+  onInboxSearchInput();
+  input.focus();
+}
+
+// 날짜 빠른 선택 - 오늘/어제/7일/30일/이번 달. 고른 범위와 입력칸이 같으면 그 버튼이 눌린 상태로 보인다.
+const INBOX_DATE_PRESETS = [["today", "오늘"], ["yesterday", "어제"], ["7d", "7일"], ["30d", "30일"], ["month", "이번 달"]];
+function inboxPresetRange(key) {
+  const today = kstDateStr(new Date().toISOString());
+  const back = n => kstDateStr(new Date(Date.now() - n * 86400000).toISOString());
+  if (key === "today") return [today, today];
+  if (key === "yesterday") return [back(1), back(1)];
+  if (key === "7d") return [back(6), today];
+  if (key === "30d") return [back(29), today];
+  if (key === "month") return [today.slice(0, 8) + "01", today];
+  return ["", ""];
+}
+function selectInboxDatePreset(key) {
+  const fromEl = document.getElementById("inbox-date-from");
+  const toEl = document.getElementById("inbox-date-to");
+  const [f, t] = inboxPresetRange(key);
+  const same = fromEl.value === f && toEl.value === t;
+  fromEl.value = same ? "" : f;
+  toEl.value = same ? "" : t;
+  onInboxDateChange();
+}
+function onInboxDateChange() {
+  const fromEl = document.getElementById("inbox-date-from");
+  const toEl = document.getElementById("inbox-date-to");
+  if (fromEl.value && toEl.value && fromEl.value > toEl.value) toEl.value = fromEl.value;
+  activityFeedLimit = ACTIVITY_PAGE_SIZE;
+  renderInboxActivityFeed();
+}
+function renderInboxDatePresets() {
+  const box = document.getElementById("inbox-date-presets");
+  if (!box) return;
+  const from = document.getElementById("inbox-date-from")?.value || "";
+  const to = document.getElementById("inbox-date-to")?.value || "";
+  box.innerHTML = INBOX_DATE_PRESETS.map(([key, label]) => {
+    const [f, t] = inboxPresetRange(key);
+    return `<button type="button" class="inbox-date-preset ${from && f === from && t === to ? "active" : ""}" onclick="selectInboxDatePreset('${key}')">${label}</button>`;
+  }).join("");
+}
+function clearInboxFilters() {
+  inboxDepositFilter = "";
+  ["inbox-search-input", "inbox-date-from", "inbox-date-to"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+  activityFeedLimit = ACTIVITY_PAGE_SIZE;
+  renderInboxActivityFeed();
+}
+
+function buildDepositEvents(filter = inboxDepositFilter, source = bankTransactions) {
+  const chip = INBOX_FILTERS.find(f => f[0] === filter);
+  return source
+    .filter(t => !chip || chip[2](t))
     .map(t => {
     // "SIM_" 접두사(processDepositDetection 참고)는 수신 시뮬레이션 버튼으로 등록된 테스트
     // 건이다 - 실제 입금과 겉모습이 똑같으면 관리자가 실제 수신으로 착각할 수 있어(실제로
@@ -1984,15 +2057,24 @@ function renderHomeRecentDeposits() {
 function renderInboxActivityFeed() {
   const feed = document.getElementById("inbox-activity-feed");
   if (!feed) return;
+  const q = (document.getElementById("inbox-search-input")?.value || "").trim();
+  document.getElementById("inbox-search-input-wrap")?.classList.toggle("has-value", !!q);
+  const dateOn = !!(document.getElementById("inbox-date-from")?.value || document.getElementById("inbox-date-to")?.value);
 
-  // 모든 필터가 시간순(최신 먼저) - "전체"도 대기/완료/오류/비활성을 섞어 시간순으로 보여주고
-  // 날짜별로 묶는다(#inactive, 예전엔 대기/오류를 맨 위로 올리는 심각도 정렬이었다). 처리할 건은
-  // 필터 칩 건수와 대기/오류 필터로 찾는다.
-  activityFeedMergedCache = buildDepositEvents();
+  // 칩 건수는 검색어·날짜까지 적용한 기준. 모든 필터가 시간순(최신 먼저) + 날짜 머리말.
+  const pool = inboxSearchPool();
+  renderInboxFilterSelector(pool);
+  renderInboxDatePresets();
+  activityFeedMergedCache = buildDepositEvents(inboxDepositFilter, pool);
 
   feed.innerHTML = "";
+  if (q || dateOn || inboxDepositFilter) {
+    const total = activityFeedMergedCache.reduce((sum, ev) => sum + ev.amount, 0);
+    feed.insertAdjacentHTML("beforeend",
+      `<button type="button" class="member-search-clear-filter" onclick="clearInboxFilters()">필터 해제 (${activityFeedMergedCache.length.toLocaleString()}건 · ${total.toLocaleString()}원)</button>`);
+  }
   if (activityFeedMergedCache.length === 0) {
-    feed.innerHTML = `<p style="text-align:center; color: var(--text-muted); padding: 1rem 0;">처리 내역이 없습니다.</p>`;
+    feed.insertAdjacentHTML("beforeend", `<p style="text-align:center; color: var(--text-muted); padding: 1rem 0;">${q || dateOn || inboxDepositFilter ? "조건에 맞는 입금이 없습니다." : "처리 내역이 없습니다."}</p>`);
     return;
   }
 
@@ -2011,18 +2093,19 @@ function renderInboxActivityFeed() {
   });
 }
 
-// window가 하단 80px 이내로 들어오면 다음 페이지를 이어서 그린다 - setupDetailHistoryInfiniteScroll/
-// setupKioskDetailHistoryInfiniteScroll과 같은 패턴, 충전함 탭이 활성 상태일 때만 반응한다.
+// 목록(#inbox-activity-feed) 안에서 바닥 80px 이내로 내려오면 다음 페이지를 이어 그린다 - 사용자 관리처럼
+// 검색창·칩은 고정이고 목록만 스크롤된다(2026-12-10).
 function setupActivityFeedInfiniteScroll() {
-  if (window._activityFeedScrollWired) return;
-  window._activityFeedScrollWired = true;
-  window.addEventListener("scroll", () => {
-    const view = document.getElementById("admin-view-inbox");
-    if (!view || !view.classList.contains("active")) return;
+  const feed = document.getElementById("inbox-activity-feed");
+  if (!feed || feed._infiniteWired) return;
+  feed._infiniteWired = true;
+  feed.addEventListener("scroll", () => {
     if (activityFeedLimit >= activityFeedMergedCache.length) return;
-    if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 80) {
+    if (feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 80) {
+      const top = feed.scrollTop;
       activityFeedLimit += ACTIVITY_PAGE_SIZE;
       renderInboxActivityFeed();
+      feed.scrollTop = top;
     }
   });
 }

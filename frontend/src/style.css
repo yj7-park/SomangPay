@@ -731,16 +731,18 @@ button:disabled, .btn:disabled, .btn-action:disabled, .btn-primary:disabled {
 
 /* 회원 목록 필터 칩(2026-12-10): 6칸 같은 폭 한 줄, 칩 안은 이름 위 / 건수 아래 두 줄.
    전역 button min-height 42px·nowrap을 덮어써서 위아래로 뚱뚱하지 않게. */
-#member-filter-chips {
+#member-filter-chips,
+#inbox-filter-chips {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.35rem;
   margin: 0.6rem 0 0.8rem;
 }
 @media (max-width: 330px) {
-  #member-filter-chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #member-filter-chips, #inbox-filter-chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-#member-filter-chips .filter-chip {
+#member-filter-chips .filter-chip,
+#inbox-filter-chips .filter-chip {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -753,14 +755,53 @@ button:disabled, .btn:disabled, .btn-action:disabled, .btn-primary:disabled {
   font-size: 0.78rem;
   line-height: 1.2;
 }
-#member-filter-chips .filter-chip-count {
+#member-filter-chips .filter-chip-count,
+#inbox-filter-chips .filter-chip-count {
   padding: 0;
   background: none;
   font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.2;
 }
-#member-filter-chips .filter-chip.active .filter-chip-count { background: none; }
+#member-filter-chips .filter-chip.active .filter-chip-count,
+#inbox-filter-chips .filter-chip.active .filter-chip-count { background: none; }
+#inbox-filter-chips .filter-chip-amber:not(.active) .filter-chip-count,
+#inbox-filter-chips .filter-chip-danger:not(.active) .filter-chip-count { background: none; font-weight: 700; }
+/* 충전함 날짜(2026-12-10): 시작~끝 입력 + 빠른 선택(오늘/어제/7일/30일/이번 달). */
+.inbox-date-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.inbox-date-row .form-control {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-bottom: 0;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.88rem;
+}
+.inbox-date-sep { color: var(--text-muted); }
+.inbox-date-presets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+.inbox-date-preset {
+  min-height: 0;
+  min-width: 0;
+  padding: 0.3rem 0.2rem;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-full);
+  background: transparent !important;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.inbox-date-preset.active {
+  border-color: var(--btn-accent, var(--accent-cyan));
+  color: var(--btn-accent, var(--accent-cyan));
+}
 /* 충전함 상태 필터 칩 - 값이 3개뿐이라 드롭다운 대신 상시 노출 칩으로(#redesign, admin.js의
    renderInboxFilterSelector 참고). 각 칩 안의 건수 배지가 대기(amber)/오류(danger) 상태의
    심각도를 색으로 먼저 보여주고, 칩 자체가 눌려있으면(현재 필터) 그 색이 액센트로 바뀐다. */
@@ -772,27 +813,6 @@ button:disabled, .btn:disabled, .btn-action:disabled, .btn-primary:disabled {
 }
 /* 충전함 필터는 칩이 5개(전체/대기/오류/완료/비활성, #inactive)라 폰에서 두 줄로 꺾였다 -
    한 줄로 두고 넘치면 가로로 밀어 본다. */
-#inbox-filter-chips {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-#inbox-filter-chips::-webkit-scrollbar {
-  display: none;
-}
-#inbox-filter-chips .filter-chip {
-  flex-shrink: 0;
-}
-@media (max-width: 420px) {
-  #inbox-filter-chips {
-    gap: 0.35rem;
-  }
-  #inbox-filter-chips .filter-chip {
-    padding: 0.38rem 0.5rem;
-    gap: 0.25rem;
-    font-size: 0.76rem;
-  }
-}
 .filter-chip {
   display: inline-flex;
   align-items: center;
@@ -1500,11 +1520,19 @@ body[data-theme="dark"] .pending-action-banner {
    그 높이 계산이 어긋나면 바깥 페이지 스크롤과 안쪽 스크롤이 동시에 생기는 "2단 스크롤"이
    됐다(#redesign3, 사용자 리포트) - 다른 탭(홈/설정)이나 회원상세/키오스크상세처럼 그냥
    페이지(window) 전체가 스크롤되게 바꿔서 이중 스크롤 컨테이너 자체를 없앴다. */
+/* 2026-12-10: 사용자 관리와 같은 고정 레이아웃으로 되돌림 - 검색·날짜·칩은 고정, 목록(.member-feed)만 스크롤.
+   높이는 updateFixedViewLayoutMetrics가 --inbox-view-h로 채운다(사용자 관리와 같은 계산이라 이중 스크롤 없음). */
 #admin-view-inbox.active {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  height: var(--inbox-view-h, 70vh);
+  overflow: hidden;
 }
+#admin-view-inbox.active > *:not(.member-feed) {
+  flex-shrink: 0;
+}
+#inbox-activity-feed { gap: 0.45rem; margin-bottom: 0; }
+#inbox-search-input-wrap { margin-bottom: 0.5rem; }
 
 /* "최근 처리 내역" 실시간 피드 - 이제 그냥 평범한 블록이고, 페이지(window) 스크롤이
    하단에 가까워지면 admin.js(setupActivityFeedInfiniteScroll)가 다음 페이지를 이어붙인다. */

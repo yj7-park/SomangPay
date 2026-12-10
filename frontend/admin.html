@@ -16,7 +16,7 @@
   <script src="/src/env-badge.js"></script>
   <script src="src/text-size.js?v=20261207_1500" data-key="admin_text_scale"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261210_1500">
+  <link rel="stylesheet" href="src/style.css?v=20261210_1700">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261208_1600">
   <script src="jsQR.min.js"></script>
   <script>
@@ -168,12 +168,23 @@
            스크롤된다. 예전엔 고정 높이 안에서만 스크롤됐는데 "2단 스크롤" 문제가 있어
            바꿨다(#redesign3 - style.css/admin.js 참고). -->
       <div id="admin-view-inbox" class="admin-view">
-        <!-- 값이 3개뿐이라 드롭다운으로 펼쳐 고를 필요가 없다 - 각 칩에 건수를 같이 보여주는
-             상시 노출 칩 행으로(#redesign, admin.js의 renderInboxFilterSelector 참고). -->
-        <div class="filter-chip-row" id="inbox-filter-chips"></div>
-        <div class="activity-feed-scroll" id="inbox-activity-feed-scroll">
-          <div class="activity-feed" id="inbox-activity-feed"></div>
+        <!-- 충전함(2026-12-10) - 사용자 관리와 같은 형태: 검색창 + 날짜 + 같은 폭 칩(이름 위/건수 아래, 하나만 고르고 다시 누르면 해제)은
+             고정, 목록만 그 아래에서 스크롤된다(admin.js renderInboxActivityFeed, FIXED_HEIGHT_VIEWS). -->
+        <div id="inbox-search-input-wrap" class="member-search-input-wrap member-search-static">
+          <span class="member-search-icon" data-icon="search"></span>
+          <input type="text" id="inbox-search-input" class="form-control" placeholder="입금자명, 회원 이름, 금액으로 검색" oninput="onInboxSearchInput()">
+          <button type="button" class="member-search-clear-btn" onclick="clearInboxSearchInput()" title="검색어 지우기" aria-label="검색어 지우기">
+            <span data-icon="x"></span>
+          </button>
         </div>
+        <div class="inbox-date-row">
+          <input type="date" id="inbox-date-from" class="form-control" onchange="onInboxDateChange()" aria-label="시작 날짜">
+          <span class="inbox-date-sep">~</span>
+          <input type="date" id="inbox-date-to" class="form-control" onchange="onInboxDateChange()" aria-label="끝 날짜">
+        </div>
+        <div class="inbox-date-presets" id="inbox-date-presets"></div>
+        <div class="filter-chip-row" id="inbox-filter-chips"></div>
+        <div class="member-feed activity-feed" id="inbox-activity-feed"></div>
       </div>
 
       <!-- ================= SETTINGS (설정) ================= -->
@@ -973,7 +984,7 @@
   <script src="src/history-render.js?v=20260831_2306"></script>
   <script src="src/ws-client.js?v=20260904_0500"></script>
   <script src="src/guide-help.js?v=20261208_1500" data-base="guide-video/admin/" data-seen-key="admin_guide_seen"></script>
-  <script src="src/admin.js?v=20261210_1530"></script>
+  <script src="src/admin.js?v=20261210_1700"></script>
   <script src="src/pwa-install.js?v=20261208_1930" data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key="somang_admin_pwa_installed"></script>
 </body>
 </html>
