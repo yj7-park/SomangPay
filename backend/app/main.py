@@ -1254,15 +1254,47 @@ def get_products(device_uuid: Optional[str] = None, db: Session = Depends(get_db
         assigned_ids = json.loads(device.assigned_products) if device and device.assigned_products else []
         if assigned_ids:
             query = query.filter(models.Product.id.in_(assigned_ids))
-    return query.all()
+    # 관리자 앱 메뉴 관리에서 드래그로 정한 순서(같으면 id 순) - 키오스크 메뉴 목록도 이 순서.
+    return query.order_by(models.Product.sort_order.is_(None), models.Product.sort_order, models.Product.id).all()
+
+
+def _clean_menu_extras(description, max_quantity):
+    desc = (description or "").strip() or None
+    if desc and len(desc) > 200:
+        raise HTTPException(status_code=400, detail="설명은 200자까지 입력할 수 있습니다.")
+    if max_quantity is not None and max_quantity < 0:
+        raise HTTPException(status_code=400, detail="최대 주문 수량은 0 이상이어야 합니다.")
+    return desc, (max_quantity or None)
+
+
+@app.put("/api/products/order")
+async def reorder_products(req: schemas.ProductOrderRequest, db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    """관리자 앱 메뉴 관리에서 드래그한 순서대로 sort_order를 1부터 다시 매긴다(목록에 없는 메뉴는 그 뒤)."""
+    order = {pid: i + 1 for i, pid in enumerate(req.product_ids)}
+    rest = len(order) + 1
+    for p in db.query(models.Product).filter(models.Product.is_active == True).order_by(models.Product.sort_order, models.Product.id).all():
+        if p.id in order:
+            p.sort_order = order[p.id]
+        else:
+            p.sort_order = rest
+            rest += 1
+    db.commit()
+    await notify_admins(["stats"])
+    await notify_all_kiosks(["menu"])
+    return {"success": True}
 
 @app.post("/api/products", response_model=schemas.ProductResponse)
 async def create_product(req: schemas.ProductCreate, db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    desc, max_qty = _clean_menu_extras(req.description, req.max_quantity)
+    last = db.query(func.max(models.Product.sort_order)).filter(models.Product.is_active == True).scalar() or 0
     product = models.Product(
         name=req.name,
         price_general=req.price_general,
         price_senior=req.price_senior,
-        merchant_id=req.merchant_id
+        merchant_id=req.merchant_id,
+        description=desc,
+        max_quantity=max_qty,
+        sort_order=last + 1,  # 새 메뉴는 맨 뒤
     )
     db.add(product)
     db.commit()
@@ -1290,6 +1322,13 @@ async def update_product(product_id: int, req: schemas.ProductUpdate, db: Sessio
         product.price_general = req.price_general
     if req.price_senior is not None:
         product.price_senior = req.price_senior
+    if "description" in req.model_fields_set or "max_quantity" in req.model_fields_set:
+        desc, max_qty = _clean_menu_extras(
+            req.description if "description" in req.model_fields_set else product.description,
+            req.max_quantity if "max_quantity" in req.model_fields_set else product.max_quantity,
+        )
+        product.description = desc
+        product.max_quantity = max_qty
     db.commit()
     db.refresh(product)
     await notify_admins(["stats"])
@@ -1616,6 +1655,9 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
         product = db.query(models.Product).filter(models.Product.id == item.product_id).first()
         if not product or not product.is_active:
             continue
+
+        if product.max_quantity and item.quantity > product.max_quantity:
+            raise HTTPException(status_code=400, detail=f"{product.name}은(는) 한 번에 {product.max_quantity}개까지 주문할 수 있어요.")
 
         # 회원 유형에 따라 가격 결정 (SENIOR vs GENERAL)
         unit_price = product.price_senior if user.user_type in member_age.DISCOUNT_TYPES else product.price_general

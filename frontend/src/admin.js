@@ -4517,19 +4517,80 @@ function renderMenuManageGrid() {
   if (!grid) return;
 
   grid.innerHTML = products.map(p => `
-    <div class="menu-card menu-card-editable" onclick="openMenuEditModal(${p.id})" title="메뉴 수정">
+    <div class="menu-card menu-card-editable" data-product-id="${p.id}" onclick="openMenuEditModal(${p.id})" title="메뉴 수정">
       <button type="button" class="menu-delete-btn" onclick="event.stopPropagation(); deleteMenuItem(${p.id})" title="메뉴 삭제">
         <span data-icon="trash"></span>
       </button>
+      <span class="menu-drag-handle" onclick="event.stopPropagation()" title="끌어서 순서 바꾸기">${MENU_DRAG_GRIP_SVG}</span>
       <div>
         <div class="menu-name">${escapeHtml(p.name)}</div>
+        ${p.description ? `<div class="menu-desc">${escapeHtml(p.description)}</div>` : ""}
         ${menuPriceLinesHtml(p)}
+        ${p.max_quantity ? `<div class="menu-max-qty">최대 ${p.max_quantity}개</div>` : ""}
       </div>
     </div>
   `).join('') + `
     <div class="menu-card menu-card-add" onclick="openMenuAddModal()" title="메뉴 추가">${icon('plus')}</div>
   `;
   hydrateIconPlaceholders(grid);
+  grid.querySelectorAll(".menu-drag-handle").forEach(h => h.addEventListener("pointerdown", startMenuDrag));
+}
+
+// 메뉴 순서 드래그(2026-12-13) - 카드 오른쪽 아래 손잡이를 끌면 손가락 밑 카드 자리로 옮기고, 놓으면
+// PUT /api/products/order로 저장한다(키오스크 메뉴 순서도 이 순서). 손잡이에만 touch-action:none이라 모달 스크롤은 그대로.
+const MENU_DRAG_GRIP_SVG = '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
+let _menuDrag = null;
+
+function startMenuDrag(e) {
+  const card = e.currentTarget.closest(".menu-card-editable");
+  const grid = document.getElementById("admin-menu-manage-grid");
+  if (!card || !grid) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const before = [...grid.querySelectorAll(".menu-card-editable")].map(c => c.dataset.productId).join(",");
+  _menuDrag = { card, grid, before, pointerId: e.pointerId };
+  card.classList.add("is-dragging");
+  // 카드를 DOM에서 옮기면 손잡이의 pointer capture가 풀리므로 이동/놓기는 window에서 받는다.
+  window.addEventListener("pointermove", moveMenuDrag);
+  window.addEventListener("pointerup", endMenuDrag);
+  window.addEventListener("pointercancel", endMenuDrag);
+}
+
+function moveMenuDrag(e) {
+  if (!_menuDrag || e.pointerId !== _menuDrag.pointerId) return;
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest(".menu-card-editable");
+  const { card, grid } = _menuDrag;
+  if (!target || target === card || target.parentElement !== grid) return;
+  const cards = [...grid.querySelectorAll(".menu-card-editable")];
+  if (cards.indexOf(card) < cards.indexOf(target)) target.after(card);
+  else target.before(card);
+}
+
+async function endMenuDrag(e) {
+  if (!_menuDrag) return;
+  if (e.pointerId !== _menuDrag.pointerId) return;
+  const { card, grid, before } = _menuDrag;
+  _menuDrag = null;
+  window.removeEventListener("pointermove", moveMenuDrag);
+  window.removeEventListener("pointerup", endMenuDrag);
+  window.removeEventListener("pointercancel", endMenuDrag);
+  card.classList.remove("is-dragging");
+  const ids = [...grid.querySelectorAll(".menu-card-editable")].map(c => Number(c.dataset.productId));
+  if (ids.join(",") === before) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/products/order`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ product_ids: ids }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast("메뉴 순서를 바꿨습니다.");
+  } catch (err) {
+    console.error("menu reorder error:", err);
+    await showAlertModal("순서 저장에 실패했습니다.");
+  }
+  await loadAdminProducts();
+  renderMenuManageGrid();
 }
 
 async function deleteMenuItem(productId) {
@@ -4568,6 +4629,8 @@ function setMenuFormMode(product) {
   document.getElementById("admin-menu-add-name").value = product ? product.name : "";
   document.getElementById("admin-menu-add-price-general").value = product ? product.price_general : "";
   document.getElementById("admin-menu-add-price-senior").value = product ? product.price_senior : "";
+  document.getElementById("admin-menu-add-desc").value = product ? (product.description || "") : "";
+  document.getElementById("admin-menu-add-max-qty").value = product && product.max_quantity ? product.max_quantity : "";
 }
 
 function openMenuAddModal() {
@@ -4590,6 +4653,13 @@ async function saveMenuAdd(btn) {
   const name = document.getElementById("admin-menu-add-name").value.trim();
   const genPrice = parseInt(document.getElementById("admin-menu-add-price-general").value);
   const senPrice = parseInt(document.getElementById("admin-menu-add-price-senior").value);
+  const description = document.getElementById("admin-menu-add-desc").value.trim();
+  const maxQtyRaw = document.getElementById("admin-menu-add-max-qty").value.trim();
+  const maxQty = maxQtyRaw === "" ? 0 : parseInt(maxQtyRaw);
+  if (isNaN(maxQty) || maxQty < 0) {
+    await showAlertModal("최대 주문 수량은 1 이상 숫자로 입력하세요(비우면 제한 없음).");
+    return;
+  }
 
   if (!name || isNaN(genPrice)) {
     await showAlertModal("메뉴 이름과 일반 가격을 입력하세요.");
@@ -4610,6 +4680,8 @@ async function saveMenuAdd(btn) {
           name,
           price_general: genPrice,
           price_senior: isNaN(senPrice) ? genPrice : senPrice,
+          description,
+          max_quantity: maxQty,
         })
       });
       if (res.ok) {

@@ -33,6 +33,10 @@ function hydrateIconPlaceholders(root) {
 // 확인할 방법이 없다는 요청으로 추가했다. 새 배포마다 올리는 캐시버스팅 쿼리
 // (<script src="src/kiosk.js?v=YYYYMMDD_HHMM">)를 그대로 읽어서 보여준다 - 이 값 자체가
 // 이미 "웹앱이 알고 있는 버전 정보"라 새 버전 체계를 따로 만들 필요가 없다.
+function kioskEscape(str) {
+  return String(str ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 function hydrateKioskWebVersionText() {
   const el = document.getElementById("kiosk-web-version-text");
   if (!el) return;
@@ -1158,7 +1162,7 @@ function renderKioskProducts() {
     // 모바일 세로(<=767px)에서만 왼쪽 열(이름 위 / 가격 아래) 세로 스택으로 쓴다.
     card.innerHTML = `
       <div class="menu-card-info">
-        <div class="menu-name">${p.name}</div>
+        <div class="menu-name">${kioskEscape(p.name)}${p.description ? `<span class="menu-desc">${kioskEscape(p.description)}</span>` : ""}</div>
         <div class="menu-price-block">
           ${p.price_general === p.price_senior
             ? `<div class="menu-price">${p.price_general.toLocaleString()}원</div>`
@@ -1169,7 +1173,7 @@ function renderKioskProducts() {
       <div class="touch-qty-box" onclick="event.stopPropagation()">
         <button class="touch-qty-btn" onclick="updateQty(${p.id}, -1)">-</button>
         <span class="touch-qty-val">${qty}</span>
-        <button class="touch-qty-btn" onclick="updateQty(${p.id}, 1)">+</button>
+        <button class="touch-qty-btn" onclick="updateQty(${p.id}, 1)" ${p.max_quantity && qty >= p.max_quantity ? "disabled" : ""}>+</button>
       </div>
     `;
     container.appendChild(card);
@@ -1180,7 +1184,9 @@ function renderKioskProducts() {
 
 function updateQty(productId, delta) {
   const current = cart[productId] || 0;
-  const next = Math.min(99, Math.max(0, current + delta));
+  const prod = products.find(p => p.id === productId);
+  const limit = prod && prod.max_quantity ? prod.max_quantity : 99; // 메뉴별 최대 주문 수량(관리자 앱에서 설정)
+  const next = Math.min(limit, Math.max(0, current + delta));
   if (next === 0) delete cart[productId];
   else cart[productId] = next;
 

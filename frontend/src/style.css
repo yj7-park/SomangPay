@@ -3745,6 +3745,34 @@ body[data-theme="light"] .section-title {
   cursor: pointer;
   font-size: 0.85rem;
 }
+/* 순서 바꾸기 손잡이(admin.js startMenuDrag) - 손잡이에만 touch-action:none이라 모달 스크롤은 막지 않는다. */
+.menu-manage-grid .menu-card .menu-drag-handle {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 6px;
+}
+.menu-manage-grid .menu-card.is-dragging {
+  opacity: 0.55;
+  outline: 2px dashed var(--accent-cyan);
+  outline-offset: 2px;
+}
+.menu-manage-grid .menu-card.is-dragging .menu-drag-handle { cursor: grabbing; }
+.menu-manage-grid .menu-desc,
+.menu-manage-grid .menu-max-qty {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-bottom: 0.15rem;
+}
 .menu-manage-grid .menu-card-add {
   cursor: pointer;
   display: flex !important;
@@ -3851,6 +3879,19 @@ body[data-theme="light"] .section-title {
 .menu-grid .menu-card .menu-price-block {
   flex-shrink: 0;
   text-align: right;
+}
+/* 메뉴 설명(관리자 앱 메뉴 정보 "설명") - 메뉴명 오른쪽에 작게(2026-12-13). */
+.menu-grid .menu-card .menu-name .menu-desc {
+  margin-left: 0.6em;
+  font-size: 0.55em;
+  font-weight: 500;
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+/* 최대 주문 수량에 닿으면 + 버튼 비활성 */
+.menu-grid .touch-qty-btn:disabled {
+  opacity: 0.35 !important;
+  cursor: not-allowed;
 }
 .menu-grid .menu-card .menu-price,
 .menu-grid .menu-card .menu-price-senior {

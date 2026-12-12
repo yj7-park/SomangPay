@@ -139,6 +139,12 @@
   그 밖의 모든 실패(서버 오류·통신 실패·예상 밖 응답)는 TTS "결제에 실패했습니다." + 모달 "결제에 실패했어요" / "잠시 후 다시 시도해 주세요."
   (`showGenericPaymentFailure`).
 
+- **메뉴 순서·설명·최대 주문 수량(2026-12-13)**: `products.sort_order`/`description`/`max_quantity`(NULL = 제한 없음). 관리자 앱 메뉴 관리
+  모달(키오스크 상세 "메뉴" 옆 수정)에서 카드 오른쪽 아래 손잡이를 끌어 순서를 바꾸면 `PUT /api/products/order {product_ids}`로 저장 -
+  `GET /api/products`가 이 순서로 주므로 키오스크·관리자 목록 모두 같은 순서. 드래그 이동/놓기는 window에서 받는다(카드를 DOM에서 옮기면
+  손잡이의 pointer capture가 풀려 pointerup을 놓쳤다). 설명은 키오스크 메뉴명 오른쪽에 작게(`.menu-desc`), 최대 수량에 닿으면 키오스크 +
+  버튼 disabled + `updateQty`가 막고, 서버 결제(`_process_nfc_payment_sync`)도 넘으면 400.
+
 ### 6. dev 전용 서버 (PWA/HTTPS 테스트용)
 
 로컬 PC를 cloudflare 퀵터널로 노출하던 방식(URL이 `cloudflared` 재시작마다 바뀜, 홈

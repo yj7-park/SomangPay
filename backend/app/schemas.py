@@ -217,15 +217,24 @@ class ProductCreate(BaseModel):
     price_general: int
     price_senior: int
     merchant_id: Optional[int] = None
+    description: Optional[str] = None
+    max_quantity: Optional[int] = None  # None/0 = 제한 없음
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
     price_general: Optional[int] = None
     price_senior: Optional[int] = None
+    # 설명/최대 수량은 관리자 수정 창이 늘 함께 보낸다 - 빈 값("" / 0)이면 지운다.
+    description: Optional[str] = None
+    max_quantity: Optional[int] = None
+
+class ProductOrderRequest(BaseModel):
+    product_ids: List[int]
 
 class ProductResponse(ProductCreate):
     id: int
     is_active: bool
+    sort_order: Optional[int] = None
 
     class Config:
         from_attributes = True

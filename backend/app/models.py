@@ -80,6 +80,11 @@ class Product(Base):
     price_senior = Column(Integer, nullable=False)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    # 2026-12-13: 관리자 앱 메뉴 관리에서 드래그로 정하는 순서(작을수록 위, 키오스크·관리자 목록 공통),
+    # 키오스크 메뉴명 오른쪽에 작게 나오는 설명, 한 번에 주문할 수 있는 최대 수량(NULL = 제한 없음).
+    sort_order = Column(Integer, nullable=True)
+    description = Column(String(200), nullable=True)
+    max_quantity = Column(Integer, nullable=True)
 
 class NFCCard(Base):
     __tablename__ = "nfc_cards"
