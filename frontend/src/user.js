@@ -847,12 +847,11 @@ async function removeFamilyMember(memberId, name) {
 // 고정 QR은 캡처/촬영으로 도용될 수 있어 폐기했다. 로그인한 기기마다 서버에서 비밀키를 한 번 받아 두고
 // (localStorage), 30초 칸(step)마다 HMAC-SHA256으로 코드를 계산해 QR을 그린다 - 은행 OTP와 같아 인터넷이
 // 끊겨도 계속 바뀐다. 휴대폰 시계 오차는 서버 시각과의 차이(offset)를 저장해 보정한다.
-// QR 내용 "SP1.<키 id>.<step>.<코드 10자>". 결제되면(WS "qr") 같은 칸은 다시 못 쓰므로 바로 다음 칸 코드로 넘어간다.
+// QR 내용 "SP1.<키 id>.<step>.<코드 10자>". 같은 칸을 여러 번 써도 된다(2026-12-12) - 결제 뒤에도 지금 시각 칸 그대로.
 const QR_KEY_STORE = "user_qr_key";
 const QR_CLOCK_STORE = "user_qr_clock_offset";
 const QR_STEP_MS = 30000;
 let _qrKey = null;            // { uid, id, secret }
-let _qrLastUsedStep = 0;      // 이 칸 이하는 이미 쓴 것
 let _qrShownStep = null;
 let _qrDrawing = false;
 let _qrOffline = false;
@@ -885,7 +884,6 @@ async function loadUserQrCard() {
         const d = await res.json();
         syncQrClock(d.server_time, t0, Date.now());
         if (!d.valid) _qrKey = null;
-        else _qrLastUsedStep = Math.max(_qrLastUsedStep, d.last_step || 0);
       }
     }
     if (!_qrKey) {
@@ -895,7 +893,6 @@ async function loadUserQrCard() {
         const d = await res.json();
         syncQrClock(d.server_time, t0, Date.now());
         _qrKey = { uid: loggedInUser.id, id: d.key_id, secret: d.secret };
-        _qrLastUsedStep = d.last_step || 0;
         localStorage.setItem(QR_KEY_STORE, JSON.stringify(_qrKey));
       }
     }
@@ -907,9 +904,9 @@ async function loadUserQrCard() {
   await tickUserQr(true);
 }
 
-// 결제됐다는 신호(WS "qr") - 지금 보이는 칸은 다시 못 쓰니 바로 다음 칸으로. 관리자 "QR 초기화"도 같은 신호라 키도 다시 확인.
+// 결제됐다는 신호(WS "qr") - 관리자 "QR 초기화"도 같은 신호라 키만 다시 확인한다. 예전엔 쓴 칸을 못 써서 다음 칸으로
+// 앞질러 그렸는데, 그러면 남은 시간 막대가 실제 시각이 따라잡을 때까지 끝에 멈춰 있었다(재사용 허용으로 없앰).
 function onQrUsedSignal() {
-  if (_qrShownStep != null) _qrLastUsedStep = Math.max(_qrLastUsedStep, _qrShownStep);
   loadUserQrCard();
 }
 
@@ -919,7 +916,7 @@ function forgetQrKeyOnLogout(token) {
     fetch(`${API_BASE}/users/me/qr-key/${k.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
   localStorage.removeItem(QR_KEY_STORE);
-  _qrKey = null; _qrShownStep = null; _qrLastUsedStep = 0; _userQrDataUrl = null;
+  _qrKey = null; _qrShownStep = null; _userQrDataUrl = null;
 }
 
 function base32(bytes) {
@@ -946,7 +943,7 @@ async function qrCode(key, step) {
 }
 
 function qrDisplayStep() {
-  return Math.max(Math.floor(qrNow() / QR_STEP_MS), _qrLastUsedStep + 1);
+  return Math.floor(qrNow() / QR_STEP_MS);
 }
 
 // 0.5초마다: 칸이 바뀌었으면 새 QR, 남은 시간 막대 갱신. QR 화면이 안 보이면 아무것도 안 한다.
