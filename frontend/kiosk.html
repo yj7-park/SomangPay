@@ -18,7 +18,7 @@
   <script src="/app-env.js"></script>
   <script src="/src/env-badge.js"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261213_0110">
+  <link rel="stylesheet" href="src/style.css?v=20261213_0130">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261025_1500">
   <script src="jsQR.min.js"></script>
   <script>
@@ -71,7 +71,13 @@
           </h1>
         </div>
       </div>
-      <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; max-width: 100%;">
+      <!-- 평소엔 오른쪽에 날짜·시간만 보이고, 앱바를 두 번 탭하면 아래 버튼들이 5초 동안 보인다
+           (2026-12-13, kiosk.js initKioskHeaderClock, style.css .kiosk-header.show-actions). -->
+      <div id="kiosk-header-clock" class="kiosk-header-clock" aria-live="off">
+        <span id="kiosk-header-date" class="kiosk-header-date"></span>
+        <span id="kiosk-header-time" class="kiosk-header-time"></span>
+      </div>
+      <div id="kiosk-header-actions" class="kiosk-header-actions" style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; max-width: 100%;">
         <!-- 탭해서 켜고/끄기 (kiosk.js toggleKioskNfcReader()/toggleKioskQrScanner() 참고).
              일반 브라우저(PWA)에서는 Web NFC scan()의 최초 권한 프롬프트가 user gesture 안에서만
              뜨므로 탭이 필수고, 네이티브 앱(AndroidInterface)에서는 NFC 배지 탭은 무시되고
@@ -450,6 +456,6 @@
        통일(#redesign) - formatHistoryTime(), kiosk.js의 loadRecentPaymentsHistory/
        addRecentPayment 참고. -->
   <script src="src/history-render.js?v=20260831_2306"></script>
-  <script src="src/kiosk.js?v=20261213_0110"></script>
+  <script src="src/kiosk.js?v=20261213_0130"></script>
 </body>
 </html>

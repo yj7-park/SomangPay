@@ -190,6 +190,57 @@ window.onCardReaderModeChanged = function (mode) {
   updateNfcReaderStatusUI(mode);
 };
 
+// ─── 앱바 오른쪽 날짜·시간 / 두 번 탭하면 버튼 5초 (2026-12-13) ───
+// 고객 화면엔 NFC/QR 배지·설정 버튼 대신 날짜·시간을 두고, 운영자가 앱바를 두 번 탭하면 버튼들이 5초 동안 보인다.
+// 버튼을 누르면 5초를 다시 센다. dblclick은 안드로이드 WebView 터치에서 안 올 수 있어 pointerup 간격(350ms)으로 직접 잰다.
+const KIOSK_HEADER_ACTIONS_MS = 5000;
+let _kioskHeaderActionsTimer = null;
+let _kioskHeaderLastTap = 0;
+
+function showKioskHeaderActions() {
+  const header = document.querySelector(".kiosk-header");
+  if (!header) return;
+  header.classList.add("show-actions");
+  clearTimeout(_kioskHeaderActionsTimer);
+  _kioskHeaderActionsTimer = setTimeout(() => header.classList.remove("show-actions"), KIOSK_HEADER_ACTIONS_MS);
+}
+
+function updateKioskHeaderClock() {
+  const now = new Date();
+  const dateEl = document.getElementById("kiosk-header-date");
+  const timeEl = document.getElementById("kiosk-header-time");
+  if (dateEl) {
+    const wd = "일월화수목금토"[now.getDay()];
+    dateEl.textContent = `${now.getMonth() + 1}월 ${now.getDate()}일 (${wd})`;
+  }
+  if (timeEl) {
+    const h = now.getHours();
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    timeEl.textContent = `${h < 12 ? "오전" : "오후"} ${h12}:${String(now.getMinutes()).padStart(2, "0")}`;
+  }
+}
+
+function initKioskHeaderClock() {
+  const header = document.querySelector(".kiosk-header");
+  if (!header) return;
+  updateKioskHeaderClock();
+  setInterval(updateKioskHeaderClock, 1000);
+  header.addEventListener("pointerup", (e) => {
+    if (header.classList.contains("show-actions") && e.target.closest("#kiosk-header-actions")) {
+      showKioskHeaderActions(); // 버튼을 만지는 동안은 5초를 다시 센다
+      return;
+    }
+    const now = Date.now();
+    if (now - _kioskHeaderLastTap < 350) {
+      _kioskHeaderLastTap = 0;
+      showKioskHeaderActions();
+    } else {
+      _kioskHeaderLastTap = now;
+    }
+  });
+}
+document.addEventListener("DOMContentLoaded", initKioskHeaderClock);
+
 document.addEventListener("DOMContentLoaded", async () => {
   appendDebugLog("[SYSTEM] 키오스크 단말기 모듈 초기화 완료.");
   // 등록 모달도 data-icon 자리를 쓰므로(kiosk-register-modal) 등록 여부 분기보다 먼저

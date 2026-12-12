@@ -223,6 +223,34 @@ body {
   user-select: text;
 }
 
+/* 키오스크 앱바 오른쪽: 평소엔 날짜·시간, 앱바를 두 번 탭하면 NFC/QR 배지·버튼이 5초 동안(2026-12-13,
+   kiosk.js initKioskHeaderClock). 버튼 줄과 같은 높이(38px)라 바뀌어도 앱바가 들썩이지 않는다. */
+.kiosk-header-clock {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+  min-height: 38px;
+  align-self: center;
+  line-height: 38px;
+  white-space: nowrap;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.kiosk-header-date {
+  font-size: clamp(0.85rem, 1.3vw, 1.1rem);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.kiosk-header-time {
+  font-size: clamp(1.05rem, 2vw, 1.5rem);
+  font-weight: 800;
+}
+.kiosk-header:not(.show-actions) .kiosk-header-actions { display: none !important; }
+.kiosk-header.show-actions .kiosk-header-clock { display: none; }
+.kiosk-header { user-select: none; -webkit-user-select: none; }
+
 /* Flexible App Header - Wraps gracefully on mobile */
 .app-header, .kiosk-header {
   display: flex;

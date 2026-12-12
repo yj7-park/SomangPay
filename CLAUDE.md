@@ -126,6 +126,10 @@
   두 건이면 둘 다 왼쪽) - `grid-auto-flow: column`이라 행 수(max(2, ceil(n/2)))를 updateCheckoutSummary가 `grid-template-rows`로 정한다. 오류 문구 서식은 예전 힌트와
   같은 노랑(--accent-amber) + 경고 아이콘.
 
+- **앱바 오른쪽(2026-12-13)**: 평소엔 날짜·시간(`#kiosk-header-clock`)만 보이고 NFC/QR 배지·화면 고정·설정·화면 끄기 버튼
+  (`#kiosk-header-actions`)은 숨긴다. 앱바를 두 번 탭하면(`pointerup` 350ms 안 두 번 - 안드로이드 WebView 터치는 dblclick이 안 올 수
+  있어 직접 잼) `.kiosk-header.show-actions`로 5초 동안 버튼이 보이고, 버튼을 만지면 5초를 다시 센다(kiosk.js `initKioskHeaderClock`).
+
 ### 6. dev 전용 서버 (PWA/HTTPS 테스트용)
 
 로컬 PC를 cloudflare 퀵터널로 노출하던 방식(URL이 `cloudflared` 재시작마다 바뀜, 홈
