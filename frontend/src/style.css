@@ -3854,7 +3854,7 @@ body[data-theme="light"] .section-title {
 }
 .menu-grid .menu-card .menu-price,
 .menu-grid .menu-card .menu-price-senior {
-  font-size: 1.15rem !important;
+  font-size: 0.95rem !important;
 }
 .menu-grid .menu-card .touch-qty-box {
   margin-top: 0 !important;
@@ -4046,7 +4046,7 @@ body[data-theme="light"] .section-title {
 
   .menu-grid .menu-card .menu-price,
   .menu-grid .menu-card .menu-price-senior {
-    font-size: 1.4rem !important;
+    font-size: 1.1rem !important;
   }
 
   .touch-qty-box {
