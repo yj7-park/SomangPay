@@ -236,7 +236,7 @@ body {
 .kiosk-header-clock {
   display: flex;
   align-items: baseline;
-  gap: 0.5em;
+  gap: 1.2em;
   white-space: nowrap;
   color: var(--text-main);
   font-variant-numeric: tabular-nums;
@@ -253,6 +253,12 @@ body {
 .kiosk-header:not(.show-actions) .kiosk-header-actions { visibility: hidden; pointer-events: none; }
 .kiosk-header.show-actions .kiosk-header-clock { visibility: hidden; }
 .kiosk-header { user-select: none; -webkit-user-select: none; }
+/* NFC / QR 배지는 같은 크기(글자 수가 달라도). */
+#nfc-activate-btn, #qr-status-indicator {
+  min-width: 4.2em;
+  justify-content: center;
+  box-sizing: border-box;
+}
 .kiosk-header-version {
   display: none;
   font-size: 0.5em;
