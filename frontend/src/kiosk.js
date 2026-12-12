@@ -39,6 +39,18 @@ function hydrateKioskWebVersionText() {
   const scriptEl = document.querySelector('script[src*="kiosk.js"]');
   const m = scriptEl && /[?&]v=([^&]+)/.exec(scriptEl.src);
   el.textContent = m ? m[1] : "-";
+  // 앱바 버튼이 보일 때 제목 옆에 작게: "v<APK 버전> <웹 버전>"(APK가 아니면 웹 버전만).
+  const hv = document.getElementById("kiosk-header-version");
+  if (hv) {
+    let apk = "";
+    try {
+      if (window.AndroidInterface && typeof window.AndroidInterface.getAppVersionInfo === "function") {
+        const info = JSON.parse(window.AndroidInterface.getAppVersionInfo());
+        if (info && info.versionName) apk = `v${info.versionName}`;
+      }
+    } catch (e) { /* 네이티브 버전 조회 실패 - 웹 버전만 */ }
+    hv.textContent = [apk, m ? m[1] : ""].filter(Boolean).join(" ");
+  }
 }
 
 let products = [];
@@ -110,12 +122,12 @@ function updateQrScanStatusUI() {
   if (!textElem || !wrapElem) return;
 
   if (isCameraScanning) {
-    textElem.innerText = "QR 스캔 활성화";
+    textElem.innerText = "QR";
     wrapElem.style.background = "rgba(16,185,129,0.2)";
     wrapElem.style.borderColor = "#10b981";
     wrapElem.style.color = "#10b981";
   } else {
-    textElem.innerText = "QR 스캔 비활성";
+    textElem.innerText = "QR";
     wrapElem.style.background = "rgba(148,163,184,0.15)";
     wrapElem.style.borderColor = "#94a3b8";
     wrapElem.style.color = "#94a3b8";
@@ -172,12 +184,12 @@ function updateNfcReaderStatusUI(mode) {
   const active = ["USB_CCID", "USB_VENDOR_HID_NFC", "USB_HID_KEYBOARD", "BUILTIN_NFC", "WEB_NFC"].includes(mode);
 
   if (active) {
-    btnText.innerText = "NFC 스캔 활성화";
+    btnText.innerText = "NFC";
     btnElem.style.background = "rgba(16,185,129,0.2)";
     btnElem.style.borderColor = "#10b981";
     btnElem.style.color = "#10b981";
   } else {
-    btnText.innerText = "NFC 스캔 비활성";
+    btnText.innerText = "NFC";
     btnElem.style.background = "rgba(148,163,184,0.15)";
     btnElem.style.borderColor = "#94a3b8";
     btnElem.style.color = "#94a3b8";
@@ -215,7 +227,7 @@ function updateKioskHeaderClock() {
   if (timeEl) {
     const h = now.getHours();
     const h12 = h % 12 === 0 ? 12 : h % 12;
-    timeEl.textContent = `${h < 12 ? "오전" : "오후"} ${h12}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`;
+    timeEl.textContent = `${h < 12 ? "오전" : "오후"} ${p2(h12)}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`;
   }
 }
 
@@ -1452,7 +1464,7 @@ function isUnregisteredCardDetail(detail) {
 function showGenericPaymentFailure() {
   playSpeech("결제에 실패했습니다.");
   triggerErrorEdgeGlow();
-  showModal(false, { title: "결제에 실패했습니다.", message: "잠시 후 다시 시도해 주세요." });
+  showModal(false, { title: "결제에 실패했어요", message: "잠시 후 다시 시도해 주세요." });
 }
 
 // 카드/QR 자체가 거절된 경우 - 결제 응답과 메뉴 미선택 때 카드 확인이 같이 쓴다. 서버가 정한 문구 중

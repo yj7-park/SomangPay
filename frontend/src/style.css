@@ -253,6 +253,16 @@ body {
 .kiosk-header:not(.show-actions) .kiosk-header-actions { visibility: hidden; pointer-events: none; }
 .kiosk-header.show-actions .kiosk-header-clock { visibility: hidden; }
 .kiosk-header { user-select: none; -webkit-user-select: none; }
+.kiosk-header-version {
+  display: none;
+  font-size: 0.5em;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  align-self: flex-end;
+  margin-bottom: 0.25em;
+}
+.kiosk-header.show-actions .kiosk-header-version { display: inline; }
 
 /* 서버와 통신이 안 될 때(kiosk.js setKioskServerOnline) 메뉴 칸에 이 안내만. */
 .kiosk-unavailable {

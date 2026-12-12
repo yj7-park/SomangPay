@@ -18,7 +18,7 @@
   <script src="/app-env.js"></script>
   <script src="/src/env-badge.js"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261213_0200">
+  <link rel="stylesheet" href="src/style.css?v=20261213_0230">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261025_1500">
   <script src="jsQR.min.js"></script>
   <script>
@@ -67,6 +67,8 @@
                모달(kiosk-admin-modal) "단말기" 그룹에서만 보여준다(updateDeviceHeaderUI 참고). -->
           <h1 id="kiosk-device-title-display" style="font-size: clamp(1rem, 2.2vw, 1.5rem); font-weight: 900; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 0.5rem;">
             <span id="kiosk-device-title-text">소망페이 무인 결제 단말기</span>
+            <!-- 앱바 버튼이 보일 때만(.kiosk-header.show-actions) 작게 - kiosk.js hydrateKioskWebVersionText가 채움 -->
+            <span id="kiosk-header-version" class="kiosk-header-version"></span>
             <span id="kiosk-test-mode-badge" style="display: none; font-size: 0.7em; font-weight: 800; color: #000; background: linear-gradient(135deg, #f59e0b, #fbbf24); padding: 0.15em 0.6em; border-radius: 999px; white-space: nowrap;">🧪 테스트 모드</span>
           </h1>
         </div>
@@ -89,13 +91,15 @@
              화면에 운영자용 정보가 떠 있을 이유가 없고 admin/user도 헤더가 아니라 설정 안에
              둔다(#redesign, 사용자 요청: "새로고침 버튼을 설정 안에"). -->
         <span id="nfc-activate-btn" onclick="toggleKioskNfcReader()" title="탭하여 NFC 리더 다시 연결" style="cursor: pointer; background: var(--surface-1); border: 1.5px solid var(--text-muted); color: var(--text-muted); padding: 0.4rem 0.8rem; border-radius: 20px; font-weight: bold; font-size: clamp(0.75rem, 1.1vw, 0.92rem); display: flex; align-items: center; gap: 0.3rem; white-space: nowrap;">
-          <span id="nfc-status-btn-text">NFC 스캔 비활성</span>
+          <span id="nfc-status-btn-text">NFC</span>
         </span>
         <span id="qr-status-indicator" onclick="toggleKioskQrScanner()" title="탭하여 QR 켜기/끄기" style="cursor: pointer; background: var(--surface-1); border: 1.5px solid var(--text-muted); color: var(--text-muted); padding: 0.4rem 0.8rem; border-radius: 20px; font-weight: bold; font-size: clamp(0.75rem, 1.1vw, 0.92rem); display: flex; align-items: center; gap: 0.3rem; white-space: nowrap;">
-          <span id="qr-status-text">QR 스캔 비활성</span>
+          <span id="qr-status-text">QR</span>
         </span>
         <!-- 전용 키오스크 락다운 빌드에서만 보인다(initKioskPinToggle) - 화면 고정 중이면 🔒(눌러서
              해제), 꺼져 있으면 🔓(눌러서 고정)로 상태를 그대로 아이콘에 반영한다. -->
+        <!-- 새로고침(update-widget.js triggerAppVersionRefresh - 설정 "앱 정보"의 ⟳와 같음) -->
+        <button onclick="triggerAppVersionRefresh()" style="display: inline-flex; align-items: center; justify-content: center; background: none; border: none; color: var(--text-main); padding: 0.4rem 0.5rem; font-size: 1.3rem; cursor: pointer; min-height: 38px;" title="새로고침" data-icon="refresh"></button>
         <button id="kiosk-pin-toggle-btn" onclick="toggleKioskScreenPinning()" style="display: none; align-items: center; justify-content: center; background: none; border: none; color: var(--text-main); padding: 0.4rem 0.5rem; font-size: 1.3rem; cursor: pointer; min-height: 38px;" title="화면 고정"></button>
         <button onclick="openKioskAdminPinModal()" style="display: inline-flex; align-items: center; justify-content: center; background: none; border: none; color: var(--text-main); padding: 0.4rem 0.5rem; font-size: 1.3rem; cursor: pointer; min-height: 38px;" title="단말기 관리자 설정" data-icon="settings"></button>
         <!-- 화면 끄기(kiosk.js turnOffKioskScreen) - 검은 덮개 + 밝기 최저. 터치나 카드/QR 인식으로 켜진다. -->
@@ -458,6 +462,6 @@
        통일(#redesign) - formatHistoryTime(), kiosk.js의 loadRecentPaymentsHistory/
        addRecentPayment 참고. -->
   <script src="src/history-render.js?v=20260831_2306"></script>
-  <script src="src/kiosk.js?v=20261213_0200"></script>
+  <script src="src/kiosk.js?v=20261213_0230"></script>
 </body>
 </html>
