@@ -118,6 +118,11 @@
   `.menu-grid .menu-card .menu-card-info { display: contents }` 로 래퍼를 없애
   기존 한 줄 배치를 유지한다. 빈 카트 안내는 `.cart-item cart-item--empty` 로
   담긴 항목과 같은 행 크기 + 가운데 정렬.
+- **메뉴 없이 카드를 댈 때(2026-12-12)**: "등록되지 않은 카드"가 "메뉴를 선택하세요"보다 먼저다 - 장바구니가 비면 kiosk.js가
+  `POST /api/payments/check-card`(결제·QR 소비 없이 카드/QR만 확인, 실패 detail은 /payments/pay와 같음, main.py `_resolve_payer`)를
+  먼저 부르고 통과하면 메뉴 안내. 메뉴 안내는 노란 가장자리 글로우 + 빈 줄 "선택된 메뉴가 없습니다."가 3초간 빨간 "메뉴를 선택하세요."로
+  바뀌었다 스르륵 돌아온다(`flashNoMenuHint`, `.cart-item--empty.is-error`). 기본 메뉴로 되돌리지 않는다(빈 줄이 사라지므로).
+  장바구니 행은 `이름 X수량` | 금액(굵게, 오른쪽) 두 칸, 사이 최소 3em.
 
 ### 6. dev 전용 서버 (PWA/HTTPS 테스트용)
 
@@ -346,7 +351,7 @@
   이 기능 전 형식(`:` 구분)의 옛 PIN 토큰은 관리자 앱 PIN 세션으로만 인정. 회원 앱 토큰은 관리자 API에 못 쓴다.
 - 키오스크 QR·NFC 방식: 인증 창이 떠 있는 동안 카메라를 잠깐 켜고(꺼져 있었으면), 읽힌 QR/NFC는
   `triggerKioskPayment` 맨 위에서 결제 대신 `verifyKioskAdminCard`로 간다. 회원 앱 QR 화면을 그대로 비추면 된다
-  (QR은 30초마다 바뀌고 한 번 쓰면 끝이라 스크린샷으로는 못 들어온다 - 아래 "결제 QR").
+  (QR은 30초마다 바뀌어 지난 스크린샷으로는 못 들어온다 - 아래 "결제 QR").
 
 ## 결제 QR - 매번 바뀜 (2026-12-07, #dynamic-qr, `services/dynamic_qr.py`)
 
@@ -356,9 +361,9 @@
   (`user_qr_key`)에 두고, 30초 칸(step = unix초//30)마다 HMAC-SHA256 → base32 앞 10자로 코드를 계산해
   `SP1.<키 id>.<step>.<코드>`를 QR로 그린다(user.js `tickUserQr`, 오프라인에서도 계속 바뀜, 아래 남은 시간 막대).
   휴대폰 시계는 서버 시각과의 차이(`user_qr_clock_offset`)로 보정, 서버는 지난 2칸~다음 1칸을 받는다.
-- 재사용 방지: 결제/키오스크 관리자 인증이 **성공할 때** 그 키의 `last_step`을 올리고 그 이하 칸은 거절(조건부 UPDATE,
-  결제 차감과 같은 트랜잭션). "추가 결제?" 확인(confirm_required)은 소비하지 않아 같은 QR로 이어서 확정된다. 결제 뒤 서버가
-  WS `qr` 신호 → 앱이 바로 다음 칸을 그린다. 관리자 앱 "NFC/QR 검색"은 `POST /api/admin/qr/resolve`(읽기만).
+- **같은 칸 QR 재사용 허용(2026-12-12 사용자 결정)**: 예전엔 성공한 칸(`last_step`) 이하를 "이미 사용한 QR"로 거절했는데 없앴다 -
+  시간 칸(지난 2칸~다음 1칸)만 맞으면 몇 번이든 받는다. `consume`은 이제 `last_step`/`last_used_at` 기록만 한다. 30초 안 같은 회원
+  반복 결제는 "추가 결제?" 확인(UC-08)이 따로 묻는다. 결제 뒤 서버가 WS `qr` 신호 → 앱이 바로 다음 칸을 그린다(그대로). 관리자 앱 "NFC/QR 검색"은 `POST /api/admin/qr/resolve`(읽기만).
 - 키 폐기: 로그아웃(`DELETE /api/users/me/qr-key/{id}`), 비밀번호 변경, 관리자 회원 상세 "결제 QR → QR 초기화"
   (`POST /api/admin/users/{id}/qr-reset`). 앱은 QR 화면을 열 때·복귀할 때 키가 살아 있는지 확인하고 없으면 새로 받는다.
 - 키오스크 쪽 코드는 그대로(읽은 문자열을 서버로 보낼 뿐). 회원 APK 웹뷰/PWA 모두 https라 `crypto.subtle` 사용 가능.

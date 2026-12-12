@@ -1481,6 +1481,36 @@ async def update_admin_privilege(user_id: int, req: schemas.AdminPrivilegeUpdate
 
 # ================= UNMANNED KIOSK PAYMENT API =================
 
+def _resolve_payer(db: Session, card_uid: str):
+    """카드 UID/동적 QR로 결제할 회원을 찾는다 - 결제와 키오스크 카드 확인(check-card)이 같이 쓴다.
+    동적 QR은 여기서 소비하지 않는다(결제 성공 때만 last_step을 올림)."""
+    card = None
+    qr_key = qr_step = None
+    if dynamic_qr.is_dynamic(card_uid):
+        try:
+            qr_key, qr_step = dynamic_qr.resolve(db, card_uid)
+        except dynamic_qr.QrError as e:
+            raise HTTPException(status_code=400, detail=e.message)
+        payer_id = qr_key.user_id
+    else:
+        card = card_lookup.find_card_by_uid(db, card_uid)
+        if card and card.card_type == "QR_CODE":
+            raise HTTPException(status_code=400, detail="예전 QR이에요. 소망페이 앱을 새로 열어 바뀐 QR을 비춰 주세요.")
+        if not card:
+            raise HTTPException(
+                status_code=400,
+                detail=f"등록되지 않은 식별자입니다. (Code: {card_uid})"
+            )
+        payer_id = card.user_id
+
+    user = db.query(models.User).filter(models.User.id == payer_id).first()
+    if user and user.status == "INACTIVE":
+        raise HTTPException(status_code=400, detail="아직 이용이 열리지 않은 회원입니다. 교회 사무실에 문의해 주세요.")
+    if not user or user.status != "ACTIVE":
+        raise HTTPException(status_code=400, detail="유효하지 않은 회원입니다.")
+    return user, card, qr_key, qr_step
+
+
 def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
     """process_nfc_payment의 DB 바운드 로직 전체. run_in_threadpool로 실행되어
     (동기 SQLAlchemy 호출이 이벤트루프를 막지 않도록) 별도 스레드에서 돈다 - 부하
@@ -1494,30 +1524,8 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
     # 값을 그대로 다시 인코딩/디코딩할 뿐이라 대소문자가 갈릴 일이 없어 안전하게 함께 적용 가능.
     # 7바이트 UID 카드를 키오스크 리더가 앞 4바이트만 보내는 경우도 여기서 맞춘다(services/card_lookup.py).
     # 회원 앱 QR은 매번 바뀌는 코드(services/dynamic_qr.py, 2026-12-07) - 고정 QR(QR_CODE 카드)은 더 안 받는다.
-    card = None
-    qr_key = qr_step = None
-    if dynamic_qr.is_dynamic(req.card_uid):
-        try:
-            qr_key, qr_step = dynamic_qr.resolve(db, req.card_uid)
-        except dynamic_qr.QrError as e:
-            raise HTTPException(status_code=400, detail=e.message)
-        payer_id = qr_key.user_id
-    else:
-        card = card_lookup.find_card_by_uid(db, req.card_uid)
-        if card and card.card_type == "QR_CODE":
-            raise HTTPException(status_code=400, detail="예전 QR이에요. 소망페이 앱을 새로 열어 바뀐 QR을 비춰 주세요.")
-        if not card:
-            raise HTTPException(
-                status_code=400,
-                detail=f"등록되지 않은 식별자입니다. (Code: {req.card_uid})"
-            )
-        payer_id = card.user_id
-
-    user = db.query(models.User).filter(models.User.id == payer_id).first()
-    if user and user.status == "INACTIVE":
-        raise HTTPException(status_code=400, detail="아직 이용이 열리지 않은 회원입니다. 교회 사무실에 문의해 주세요.")
-    if not user or user.status != "ACTIVE":
-        raise HTTPException(status_code=400, detail="유효하지 않은 회원입니다.")
+    user, card, qr_key, qr_step = _resolve_payer(db, req.card_uid)
+    payer_id = user.id
 
     # 2. 동적 가맹점(Merchant) 및 기본 결제 설정(Default Quick Pay) 맵핑
     merchant_id = req.merchant_id
@@ -1660,7 +1668,7 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
     )
     db.add(tx_success)
     if qr_key is not None:
-        # 같은 QR 칸은 한 번만(동시에 두 키오스크에 비춰도) - 실패하면 차감까지 통째로 되돌린다.
+        # 쓴 칸/시각 기록만(재사용 허용, 2026-12-12) - 예외가 나면 차감까지 통째로 되돌린다.
         try:
             dynamic_qr.consume(db, qr_key, qr_step)
         except dynamic_qr.QrError as e:
@@ -1683,6 +1691,13 @@ def _process_nfc_payment_sync(db: Session, req: schemas.PaymentRequest):
 
     return "success", tx_success, user, total_amount, item_summaries, wallet
 
+
+@app.post("/api/payments/check-card")
+def check_payment_card(req: schemas.PaymentRequest, db: Session = Depends(get_db)):
+    """키오스크가 메뉴 없이 카드/QR을 읽었을 때 "메뉴를 선택하세요"보다 "등록되지 않은 카드" 판정을 먼저
+    하려고 카드만 확인한다(결제 안 함, 동적 QR 소비 안 함). 실패는 /payments/pay와 같은 400 detail."""
+    _resolve_payer(db, req.card_uid)
+    return {"ok": True}
 
 @app.post("/api/payments/pay", response_model=schemas.PaymentResponse)
 async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends(get_db)):

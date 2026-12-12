@@ -1101,16 +1101,17 @@ function updateCheckoutSummary() {
 
       const itemDiv = document.createElement("div");
       itemDiv.className = "cart-item";
+      // 왼쪽 "라면  X1" / 오른쪽 금액(굵게, 오른쪽 정렬) 두 칸 - 사이 최소 세 글자 간격은 style.css .cart-item.
       itemDiv.innerHTML = `
-        <span><strong>${product.name}</strong> x${qty}</span>
-        <span>${(product.price_general * qty).toLocaleString()}원</span>
+        <span class="cart-item-name"><span>${product.name}</span><span class="cart-item-qty">X${qty}</span></span>
+        <span class="cart-item-price">${(product.price_general * qty).toLocaleString()}원</span>
       `;
       container.appendChild(itemDiv);
     }
   }
 
   if (count === 0) {
-    container.innerHTML = `<div class="cart-item cart-item--empty">선택된 메뉴가 없습니다.</div>`;
+    container.innerHTML = cartEmptyRowHtml();
     totalDisplay.innerText = "0원";
   } else if (totalMax === totalMin) {
     totalDisplay.innerText = `${totalMax.toLocaleString()}원`;
@@ -1193,7 +1194,28 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
   // 기본 메뉴는 장바구니 "초기화" 시점(최초 로딩, 결제 후 리셋)에만 자동 선택되는
   // 값이다 - 사용자가 수량을 직접 0으로 바꿔 장바구니를 비운 경우까지 결제 시점에
   // 기본 메뉴로 되돌려 대신 결제해버리면 안 된다. 비어있으면 그냥 선택을 요구한다.
+  // 단 "등록되지 않은 카드"가 "메뉴를 선택하세요"보다 먼저다 - 카드만 서버에 확인하고(결제 안 함),
+  // 카드에 문제가 있으면 그걸 띄운다. 서버가 옛 버전(404)이거나 연결이 안 되면 메뉴 안내로.
   if (items.length === 0) {
+    isKioskPaymentProcessing = true;
+    try {
+      const res = await fetch(`${API_BASE}/payments/check-card`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ card_uid: cardUid, device_uuid: currentDeviceUuid })
+      });
+      if (res.status === 400) {
+        const data = await res.json().catch(() => ({}));
+        const detail = data.detail || "결제 실패";
+        appendDebugLog(`카드 확인 실패(메뉴 미선택): ${detail}`, "ERROR");
+        showCardRejected(detail);
+        return;
+      }
+    } catch (e) {
+      appendDebugLog(`카드 확인 통신 에러(메뉴 미선택): ${e}`, "WARN");
+    } finally {
+      isKioskPaymentProcessing = false;
+    }
     flashNoMenuHint();
     return;
   }
@@ -1237,10 +1259,8 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
       appendDebugLog(`결제 실패: ${detail}`, "ERROR");
 
       // ─── 미등록 카드 / 비활성화 식별자 ───
-      if (detail.includes("등록되지 않") || detail.includes("비활성화") || detail.includes("유효하지 않")) {
-        playSpeech("등록되지 않은 카드입니다.");
-        triggerErrorEdgeGlow();
-        showModal(false, { title: "등록되지 않은 카드예요", message: "사무실에서 카드를 등록해 주세요." });
+      if (isUnregisteredCardDetail(detail)) {
+        showCardRejected(detail);
       }
       // ─── 잔액 부족 ───
       else if (detail.includes("잔액")) {
@@ -1323,18 +1343,51 @@ function closeRepeatPayModal(confirmed) {
   }
 }
 
-// #redesign - 전체화면 팝업(🍽️ "메뉴를 선택해주세요" + 확인 버튼) 대신 결제 영역 안에서
-// 잠깐 떴다 사라지는 인라인 힌트로(kiosk.html의 kiosk-no-menu-hint, style.css의
-// kioskHintPop 애니메이션). 가벼운 안내치고 전체화면 확인 팝업은 과했다.
-function flashNoMenuHint() {
-  const hint = document.getElementById("kiosk-no-menu-hint");
-  if (hint) {
-    hint.classList.remove("is-active");
-    void hint.offsetWidth; // 연속으로 다시 트리거될 때도 애니메이션이 재시작되도록
-    hint.classList.add("is-active");
+function isUnregisteredCardDetail(detail) {
+  return detail.includes("등록되지 않") || detail.includes("비활성화") || detail.includes("유효하지 않");
+}
+
+// 카드/QR 자체가 거절된 경우(미등록·비활성 회원·예전 QR 등) - 결제 응답과 메뉴 미선택 때 카드 확인이 같이 쓴다.
+function showCardRejected(detail) {
+  if (isUnregisteredCardDetail(detail)) {
+    playSpeech("등록되지 않은 카드입니다.");
+    triggerErrorEdgeGlow();
+    showModal(false, { title: "등록되지 않은 카드예요", message: "사무실에서 카드를 등록해 주세요." });
+  } else {
+    playSpeech("결제에 실패했습니다.");
+    triggerErrorEdgeGlow();
+    showModal(false, { title: "결제에 실패했어요", message: detail });
   }
+}
+
+// 메뉴 없이 카드를 대면 "선택된 메뉴" 아래 빈 줄("선택된 메뉴가 없습니다.")이 3초 동안 오류 문구
+// "메뉴를 선택하세요."로 바뀌었다가 스르륵 원래 문구로 돌아온다(style.css .cart-item--empty.is-error).
+// 그 사이 목록이 다시 그려져도 남은 시간 동안은 오류 문구를 유지하도록 끝나는 시각을 기억한다.
+const NO_MENU_ERROR_MS = 3000;
+let noMenuErrorUntil = 0;
+let noMenuErrorTimer = null;
+
+function cartEmptyRowHtml() {
+  const err = Date.now() < noMenuErrorUntil ? " is-error" : "";
+  return `<div class="cart-item cart-item--empty${err}">` +
+    `<span class="cart-empty-default">선택된 메뉴가 없습니다.</span>` +
+    `<span class="cart-empty-error">메뉴를 선택하세요.</span></div>`;
+}
+
+// 메뉴 미선택 안내 - 전체화면 팝업은 과해서(#redesign) 결제 영역 안에서만 알린다.
+// 2026-12-12: 별도 힌트 줄 대신 빈 장바구니 줄 자체를 오류 문구로 바꾸고, 화면 가장자리를
+// 노란색으로 빛나게 한다. 예전처럼 기본 메뉴로 되돌리면(resetCart) 빈 줄이 사라져 오류 문구가 안 보이므로 되돌리지 않는다.
+function flashNoMenuHint() {
+  noMenuErrorUntil = Date.now() + NO_MENU_ERROR_MS;
+  const row = document.querySelector("#cart-items-container .cart-item--empty");
+  if (row) row.classList.add("is-error");
+  clearTimeout(noMenuErrorTimer);
+  noMenuErrorTimer = setTimeout(() => {
+    document.querySelectorAll("#cart-items-container .cart-item--empty.is-error")
+      .forEach(el => el.classList.remove("is-error"));
+  }, NO_MENU_ERROR_MS);
+  triggerWarningEdgeGlow();
   playSpeech("메뉴를 선택하세요.");
-  resetCart(); // 다음 시도를 위해 메뉴 선택을 기본 메뉴로 복원
 }
 
 // ================= SUCCESS GLOW & RECENT PAYMENTS =================

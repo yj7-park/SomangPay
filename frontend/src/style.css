@@ -3173,13 +3173,57 @@ body[data-theme="light"] .section-title {
   padding: 0.2rem 0;
   font-size: 0.88rem;
   padding-left: 0.5rem;
+  /* 왼쪽 이름+수량 / 오른쪽 금액 두 칸, 사이 최소 세 글자 간격(2026-12-12). */
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3em;
 }
-/* 비었을 때 안내 문구("선택된 메뉴가 없습니다.")도 담긴 항목과 같은 크기·행 높이로,
-   위쪽 여백 없이. 정렬만 가운데 - 왼쪽 들여쓰기를 취소해야 진짜 가운데로 보인다. */
+.cart-item .cart-item-name {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  min-width: 0;
+  font-weight: 400;
+}
+.cart-item .cart-item-name > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cart-item .cart-item-qty {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.cart-item .cart-item-price {
+  flex-shrink: 0;
+  text-align: right;
+  font-weight: 800;
+  white-space: nowrap;
+}
+/* 비었을 때 안내 문구도 담긴 항목과 같은 크기·행 높이로, 가운데 정렬. 평소 문구와
+   "메뉴를 선택하세요." 오류 문구를 같은 칸에 겹쳐 두고 .is-error(kiosk.js flashNoMenuHint,
+   3초)로 투명도만 바꾼다 - 켜질 땐 빠르게, 꺼질 땐 스르륵. */
 .cart-item--empty {
   padding-left: 0;
+  display: grid;
+  /* .cart-item의 space-between이 grid 칸을 왼쪽에 붙이므로 칸 자체도 가운데로. */
+  justify-content: center;
+  justify-items: center;
   text-align: center;
 }
+.cart-item--empty > span {
+  grid-area: 1 / 1;
+  transition: opacity 0.6s ease;
+}
+.cart-item--empty .cart-empty-error {
+  opacity: 0;
+  color: var(--accent-danger);
+  font-weight: 700;
+}
+.cart-item--empty.is-error .cart-empty-error { opacity: 1; transition-duration: 0.15s; }
+.cart-item--empty.is-error .cart-empty-default { opacity: 0; transition-duration: 0.15s; }
 
 /* "카드를 대주세요" 결제 유도 패널(#redesign, kiosk.html의 kiosk-tap-card-panel) - 메뉴를
    담아도 다음에 뭘 해야 하는지 안내가 없다는 게 실제 셀프 키오스크 대조 리뷰의 가장 큰
@@ -3215,18 +3259,6 @@ body[data-theme="light"] .section-title {
 @keyframes kioskTapCardPulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
-}
-
-/* 메뉴 미선택 상태로 카드를 대려 할 때 잠깐 보였다 사라지는 인라인 힌트
-   (kiosk.html의 kiosk-no-menu-hint, kiosk.js의 flashNoMenuHint 참고). */
-@keyframes kioskHintPop {
-  0% { opacity: 0; transform: translateY(-2px); }
-  15%, 85% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; }
-}
-#kiosk-no-menu-hint.is-active {
-  display: flex !important;
-  animation: kioskHintPop 2.4s ease;
 }
 
 .checkout-scan-box {
@@ -3740,7 +3772,7 @@ body[data-theme="light"] .section-title {
 }
 .menu-grid .menu-card .menu-price,
 .menu-grid .menu-card .menu-price-senior {
-  font-size: 0.95rem !important;
+  font-size: 1.15rem !important;
 }
 .menu-grid .menu-card .touch-qty-box {
   margin-top: 0 !important;
@@ -3932,7 +3964,7 @@ body[data-theme="light"] .section-title {
 
   .menu-grid .menu-card .menu-price,
   .menu-grid .menu-card .menu-price-senior {
-    font-size: 1.1rem !important;
+    font-size: 1.4rem !important;
   }
 
   .touch-qty-box {

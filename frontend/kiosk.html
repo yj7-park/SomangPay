@@ -18,7 +18,7 @@
   <script src="/app-env.js"></script>
   <script src="/src/env-badge.js"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261116_2300">
+  <link rel="stylesheet" href="src/style.css?v=20261212_2310">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261025_1500">
   <script src="jsQR.min.js"></script>
   <script>
@@ -154,13 +154,7 @@
             <div style="display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; min-height: 0;">
               <div style="font-size: 1rem; color: var(--text-muted); margin-bottom: 0.3rem; font-weight: bold;">선택된 메뉴</div>
               <div id="cart-items-container" class="cart-list" style="max-height: 110px; overflow-y: auto;">
-                <div class="cart-item cart-item--empty">선택된 메뉴가 없습니다.</div>
-              </div>
-              <!-- 메뉴를 안 담고 카드를 대려 할 때 잠깐 보였다 사라지는 인라인 힌트 - 예전엔 전체
-                   화면 팝업(🍽️ "메뉴를 선택해주세요")으로 막았는데, 가벼운 안내치고 과했다
-                   (#redesign, kiosk.js의 flashNoMenuHint 참고). -->
-              <div id="kiosk-no-menu-hint" style="display: none; align-items: center; gap: 0.4rem; margin-top: 0.4rem; font-size: 0.82rem; color: var(--accent-amber); font-weight: 600;">
-                <span style="display: inline-flex;" data-icon="alert"></span> 메뉴를 먼저 골라주세요
+                <div class="cart-item cart-item--empty"><span class="cart-empty-default">선택된 메뉴가 없습니다.</span><span class="cart-empty-error">메뉴를 선택하세요.</span></div>
               </div>
             </div>
 
@@ -456,6 +450,6 @@
        통일(#redesign) - formatHistoryTime(), kiosk.js의 loadRecentPaymentsHistory/
        addRecentPayment 참고. -->
   <script src="src/history-render.js?v=20260831_2306"></script>
-  <script src="src/kiosk.js?v=20261207_1200"></script>
+  <script src="src/kiosk.js?v=20261212_2310"></script>
 </body>
 </html>

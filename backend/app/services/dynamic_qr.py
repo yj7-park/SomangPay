@@ -113,18 +113,18 @@ def resolve(db: Session, raw: str) -> Tuple[models.UserQrKey, int]:
     cur = now_step()
     if step < cur - PAST_STEPS or step > cur + FUTURE_STEPS:
         raise QrError("QR 시간이 지났어요. 화면의 새 QR을 비춰 주세요.", "expired")
-    if step <= (key.last_step or 0):
-        raise QrError("이미 사용한 QR이에요. 잠시 후 바뀐 QR을 비춰 주세요.", "used")
+    # 같은 칸 QR을 여러 번 써도 된다(2026-12-12 사용자 결정) - 시간 칸만 맞으면 받는다. 30초 안 같은 회원 반복 결제는
+    # 결제 쪽 "추가 결제?" 확인(UC-08)이 따로 막는다.
     return key, step
 
 
 def consume(db: Session, key: models.UserQrKey, step: int) -> None:
-    """성공한 결제/인증에 쓴 칸을 표시(커밋은 호출하는 쪽 트랜잭션과 함께). 동시에 같은 칸이 두 번 들어오면
-    뒤의 것은 0행 갱신 → QrError."""
-    n = (
-        db.query(models.UserQrKey)
-        .filter(models.UserQrKey.id == key.id, models.UserQrKey.last_step < step, models.UserQrKey.revoked_at.is_(None))
-        .update({"last_step": step, "last_used_at": datetime.datetime.utcnow()}, synchronize_session=False)
+    """성공한 결제/인증에 쓴 칸과 시각을 기록만 한다(커밋은 호출하는 쪽 트랜잭션과 함께). 재사용은 막지 않는다
+    (2026-12-12 사용자 결정 - 예전엔 last_step 이하 칸을 "이미 사용한 QR"로 거절했다)."""
+    db.query(models.UserQrKey).filter(models.UserQrKey.id == key.id).update(
+        {
+            "last_step": max(key.last_step or 0, step),
+            "last_used_at": datetime.datetime.utcnow(),
+        },
+        synchronize_session=False,
     )
-    if n == 0:
-        raise QrError("이미 사용한 QR이에요. 잠시 후 바뀐 QR을 비춰 주세요.", "used")
