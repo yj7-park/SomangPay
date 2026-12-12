@@ -126,9 +126,17 @@
   두 건이면 둘 다 왼쪽) - `grid-auto-flow: column`이라 행 수(max(2, ceil(n/2)))를 updateCheckoutSummary가 `grid-template-rows`로 정한다. 오류 문구 서식은 예전 힌트와
   같은 노랑(--accent-amber) + 경고 아이콘.
 
-- **앱바 오른쪽(2026-12-13)**: 평소엔 날짜·시간(`#kiosk-header-clock`)만 보이고 NFC/QR 배지·화면 고정·설정·화면 끄기 버튼
+- **앱바 오른쪽(2026-12-13)**: 평소엔 날짜·시간(초까지, `#kiosk-header-clock`)만 보이고 NFC/QR 배지·화면 고정·설정·화면 끄기 버튼
   (`#kiosk-header-actions`)은 숨긴다. 앱바를 두 번 탭하면(`pointerup` 350ms 안 두 번 - 안드로이드 WebView 터치는 dblclick이 안 올 수
-  있어 직접 잼) `.kiosk-header.show-actions`로 5초 동안 버튼이 보이고, 버튼을 만지면 5초를 다시 센다(kiosk.js `initKioskHeaderClock`).
+  있어 직접 잼) `.kiosk-header.show-actions`로 5초 동안 버튼이 보이고, 5초가 지나거나 다시 두 번 탭하면 시간으로 돌아간다. 버튼을 만지면
+  5초를 다시 센다(kiosk.js `initKioskHeaderClock`). 시계와 버튼 줄은 `.kiosk-header-right` grid 한 칸에 겹쳐 두고 **visibility만** 바꾼다 -
+  display로 바꾸면 둘의 높이가 달라 앱바가 들썩였다.
+- **서버 통신 끊김 = 사용 불가 화면(2026-12-13, `setKioskServerOnline`)**: 실시간 소켓이 끊긴 채 5초, 메뉴 조회/결제/카드 확인 통신 실패,
+  `offline` 이벤트면 `body.kiosk-offline` + 메뉴 칸은 "지금은 사용할 수 없습니다."만, 장바구니 비움(기본 메뉴도 안 담음), 카드/QR 태그 무시.
+  소켓이 다시 열리거나 메뉴 조회가 성공하면 설정·메뉴를 다시 불러와 원래대로.
+- **결제 실패 안내**: 잔액 부족 / 등록되지 않은 카드 / QR 거절(예전·시간 지난 QR, detail에 "QR") / 이용이 안 열린 회원만 따로 안내하고,
+  그 밖의 모든 실패(서버 오류·통신 실패·예상 밖 응답)는 TTS "결제에 실패했습니다." + 모달 "결제에 실패했습니다." / "잠시 후 다시 시도해 주세요."
+  (`showGenericPaymentFailure`).
 
 ### 6. dev 전용 서버 (PWA/HTTPS 테스트용)
 

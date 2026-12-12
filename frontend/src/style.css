@@ -223,20 +223,23 @@ body {
   user-select: text;
 }
 
-/* 키오스크 앱바 오른쪽: 평소엔 날짜·시간, 앱바를 두 번 탭하면 NFC/QR 배지·버튼이 5초 동안(2026-12-13,
-   kiosk.js initKioskHeaderClock). 버튼 줄과 같은 높이(38px)라 바뀌어도 앱바가 들썩이지 않는다. */
+/* 키오스크 앱바 오른쪽: 평소엔 날짜·시간(초까지), 앱바를 두 번 탭하면 NFC/QR 배지·버튼이 5초 동안 - 다시 두 번 탭하면
+   바로 시간으로(2026-12-13, kiosk.js initKioskHeaderClock). 시계와 버튼 줄을 같은 grid 칸에 겹쳐 두고 visibility만
+   바꾼다 - 둘 중 큰 쪽 높이로 앱바가 늘 고정돼 바뀌어도 들썩이지 않는다(display로 바꾸면 높이가 달라 들썩였다). */
+.kiosk-header-right {
+  display: grid;
+  justify-items: end;
+  align-items: center;
+  margin-left: auto;
+}
+.kiosk-header-right > * { grid-area: 1 / 1; }
 .kiosk-header-clock {
   display: flex;
   align-items: baseline;
-  gap: 0.6em;
-  min-height: 38px;
-  align-self: center;
-  line-height: 38px;
+  gap: 0.5em;
   white-space: nowrap;
   color: var(--text-main);
   font-variant-numeric: tabular-nums;
-  user-select: none;
-  -webkit-user-select: none;
 }
 .kiosk-header-date {
   font-size: clamp(0.85rem, 1.3vw, 1.1rem);
@@ -247,9 +250,22 @@ body {
   font-size: clamp(1.05rem, 2vw, 1.5rem);
   font-weight: 800;
 }
-.kiosk-header:not(.show-actions) .kiosk-header-actions { display: none !important; }
-.kiosk-header.show-actions .kiosk-header-clock { display: none; }
+.kiosk-header:not(.show-actions) .kiosk-header-actions { visibility: hidden; pointer-events: none; }
+.kiosk-header.show-actions .kiosk-header-clock { visibility: hidden; }
 .kiosk-header { user-select: none; -webkit-user-select: none; }
+
+/* 서버와 통신이 안 될 때(kiosk.js setKioskServerOnline) 메뉴 칸에 이 안내만. */
+.kiosk-unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 3rem 1rem;
+  font-size: clamp(1.2rem, 2.2vw, 1.7rem);
+  font-weight: 800;
+  color: var(--text-muted);
+  text-align: center;
+}
 
 /* Flexible App Header - Wraps gracefully on mobile */
 .app-header, .kiosk-header {

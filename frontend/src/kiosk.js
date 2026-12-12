@@ -191,32 +191,31 @@ window.onCardReaderModeChanged = function (mode) {
 };
 
 // ─── 앱바 오른쪽 날짜·시간 / 두 번 탭하면 버튼 5초 (2026-12-13) ───
-// 고객 화면엔 NFC/QR 배지·설정 버튼 대신 날짜·시간을 두고, 운영자가 앱바를 두 번 탭하면 버튼들이 5초 동안 보인다.
-// 버튼을 누르면 5초를 다시 센다. dblclick은 안드로이드 WebView 터치에서 안 올 수 있어 pointerup 간격(350ms)으로 직접 잰다.
+// 고객 화면엔 NFC/QR 배지·설정 버튼 대신 날짜·시간(초까지)을 두고, 운영자가 앱바를 두 번 탭하면 버튼들이 5초 동안
+// 보인다. 5초가 지나거나 다시 두 번 탭하면 시간으로 돌아간다. 버튼을 누르면 5초를 다시 센다(버튼 탭은 두 번 탭으로
+// 세지 않음). dblclick은 안드로이드 WebView 터치에서 안 올 수 있어 pointerup 간격(350ms)으로 직접 잰다.
 const KIOSK_HEADER_ACTIONS_MS = 5000;
 let _kioskHeaderActionsTimer = null;
 let _kioskHeaderLastTap = 0;
 
-function showKioskHeaderActions() {
+function setKioskHeaderActions(show) {
   const header = document.querySelector(".kiosk-header");
   if (!header) return;
-  header.classList.add("show-actions");
   clearTimeout(_kioskHeaderActionsTimer);
-  _kioskHeaderActionsTimer = setTimeout(() => header.classList.remove("show-actions"), KIOSK_HEADER_ACTIONS_MS);
+  header.classList.toggle("show-actions", show);
+  if (show) _kioskHeaderActionsTimer = setTimeout(() => setKioskHeaderActions(false), KIOSK_HEADER_ACTIONS_MS);
 }
 
 function updateKioskHeaderClock() {
   const now = new Date();
   const dateEl = document.getElementById("kiosk-header-date");
   const timeEl = document.getElementById("kiosk-header-time");
-  if (dateEl) {
-    const wd = "일월화수목금토"[now.getDay()];
-    dateEl.textContent = `${now.getMonth() + 1}월 ${now.getDate()}일 (${wd})`;
-  }
+  const p2 = (n) => String(n).padStart(2, "0");
+  if (dateEl) dateEl.textContent = `${now.getMonth() + 1}월 ${now.getDate()}일 (${"일월화수목금토"[now.getDay()]})`;
   if (timeEl) {
     const h = now.getHours();
     const h12 = h % 12 === 0 ? 12 : h % 12;
-    timeEl.textContent = `${h < 12 ? "오전" : "오후"} ${h12}:${String(now.getMinutes()).padStart(2, "0")}`;
+    timeEl.textContent = `${h < 12 ? "오전" : "오후"} ${h12}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`;
   }
 }
 
@@ -226,14 +225,16 @@ function initKioskHeaderClock() {
   updateKioskHeaderClock();
   setInterval(updateKioskHeaderClock, 1000);
   header.addEventListener("pointerup", (e) => {
-    if (header.classList.contains("show-actions") && e.target.closest("#kiosk-header-actions")) {
-      showKioskHeaderActions(); // 버튼을 만지는 동안은 5초를 다시 센다
+    const shown = header.classList.contains("show-actions");
+    if (shown && e.target.closest("button, #nfc-activate-btn, #qr-status-indicator")) {
+      _kioskHeaderLastTap = 0;
+      setKioskHeaderActions(true); // 버튼을 만지는 동안은 5초를 다시 센다
       return;
     }
     const now = Date.now();
     if (now - _kioskHeaderLastTap < 350) {
       _kioskHeaderLastTap = 0;
-      showKioskHeaderActions();
+      setKioskHeaderActions(!shown);
     } else {
       _kioskHeaderLastTap = now;
     }
@@ -993,7 +994,9 @@ async function loadProducts() {
   appendDebugLog("메뉴 상품 데이터 로딩 중...", "INFO");
   try {
     const res = await fetch(`${API_BASE}/products`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     products = await res.json();
+    setKioskServerOnline(true);
     appendDebugLog(`메뉴 데이터 ${products.length}건 로드 성공`, "SUCCESS");
     renderKioskProducts();
     renderKioskAssignedChecklist();
@@ -1019,6 +1022,7 @@ async function loadProducts() {
   } catch (err) {
     appendDebugLog(`메뉴 데이터 로드 실패: ${err}`, "ERROR");
     console.error("Failed to load products:", err);
+    setKioskServerOnline(false);
   }
 }
 
@@ -1050,7 +1054,39 @@ const kioskRealtime = createRealtimeClient({
   onOpen: () => {
     kioskRealtime.send({ type: "visibility", hidden: document.hidden });
   },
+  // 서버 통신 상태 - 소켓이 열리면 사용 가능, 끊기고 5초 안에 다시 안 붙으면 사용 불가(짧은 재연결엔 깜빡이지 않게).
+  onStatusChange: (status) => {
+    clearTimeout(_kioskOfflineTimer);
+    if (status === "open") {
+      setKioskServerOnline(true);
+    } else if (status === "closed") {
+      _kioskOfflineTimer = setTimeout(() => setKioskServerOnline(false), KIOSK_OFFLINE_GRACE_MS);
+    }
+  },
 });
+
+// ─── 서버 통신이 안 될 때 사용 불가 화면 (2026-12-13) ───
+// 메뉴 선택 칸은 "지금은 사용할 수 없습니다."만, 결제 금액 칸은 선택된 메뉴 없음, 카드/QR 결제는 무시한다.
+// 끊김 판정: 실시간 소켓이 끊긴 채 5초, 메뉴 조회/결제/카드 확인 통신 실패, 기기 오프라인 이벤트.
+// 다시 붙으면(소켓 열림·메뉴 조회 성공) 메뉴를 다시 불러와 원래 화면으로.
+const KIOSK_OFFLINE_GRACE_MS = 5000;
+let kioskServerOnline = true;
+let _kioskOfflineTimer = null;
+
+function setKioskServerOnline(online) {
+  if (online === kioskServerOnline) return;
+  kioskServerOnline = online;
+  document.body.classList.toggle("kiosk-offline", !online);
+  appendDebugLog(online ? "서버 연결 복구 - 화면 사용 가능" : "서버 연결 끊김 - 화면 사용 불가로 전환", online ? "SUCCESS" : "ERROR");
+  if (!online) {
+    cart = {};
+    renderKioskProducts();
+  } else {
+    // 끊긴 동안 바뀐 메뉴/설정을 다시 받는다(성공하면 기본 메뉴로 장바구니도 초기화).
+    refreshDeviceSettings().catch(() => {}).finally(() => loadProducts());
+  }
+}
+window.addEventListener("offline", () => setKioskServerOnline(false));
 
 function reportKioskVisibility() {
   kioskRealtime.send({ type: "visibility", hidden: document.hidden });
@@ -1072,6 +1108,7 @@ async function handleKioskMenuRefresh() {
 
 function resetCart() {
   cart = {};
+  if (!kioskServerOnline) { renderKioskProducts(); return; } // 사용 불가 중엔 기본 메뉴도 담지 않는다
   if (currentDefaultProductId && products.some(p => p.id === currentDefaultProductId)) {
     cart[currentDefaultProductId] = 1;
     appendDebugLog(`[장바구니] 기본 자동 결제 메뉴로 초기화됨 (상품 ID: ${currentDefaultProductId})`, "INFO");
@@ -1093,6 +1130,11 @@ function renderKioskProducts() {
   const container = document.getElementById("kiosk-menu-grid");
   if (!container) return;
   container.innerHTML = "";
+  if (!kioskServerOnline) {
+    container.innerHTML = `<div class="kiosk-unavailable">${kioskIcon("alert")} 지금은 사용할 수 없습니다.</div>`;
+    updateCheckoutSummary();
+    return;
+  }
   const visibleProducts = visibleKioskProducts();
 
   visibleProducts.forEach(p => {
@@ -1231,6 +1273,11 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
     verifyKioskAdminCard(cardUid);
     return;
   }
+  // 서버와 통신이 안 되는 동안은 결제 기능 자체를 막는다(화면도 "지금은 사용할 수 없습니다.").
+  if (!kioskServerOnline) {
+    appendDebugLog("서버 연결 끊김 상태 - 태그/스캔 무시", "WARN");
+    return;
+  }
   // 1. 이미 결제 요청이 처리 중이거나 결과 팝업창이 열려 있으면 추가적인 태깅/스캔 무시
   if (isKioskPaymentProcessing) {
     console.log("Payment already in progress. Ignoring duplicate tag.");
@@ -1269,6 +1316,9 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
       }
     } catch (e) {
       appendDebugLog(`카드 확인 통신 에러(메뉴 미선택): ${e}`, "WARN");
+      isKioskPaymentProcessing = false;
+      setKioskServerOnline(false);
+      return;
     } finally {
       isKioskPaymentProcessing = false;
     }
@@ -1325,11 +1375,9 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
         showModal(false, { title: "잔액이 부족해요", message: "충전이 필요합니다." });
         resetCart(); // 다음 고객을 위해 메뉴 선택을 기본 메뉴로 복원
       }
-      // ─── 그 외 오류 ───
+      // ─── 그 외: 카드/QR 거절은 정의된 안내, 나머지는 일반 실패 ───
       else {
-        playSpeech("결제에 실패했습니다.");
-        triggerErrorEdgeGlow();
-        showModal(false, { title: "결제에 실패했어요", message: detail });
+        showCardRejected(detail);
       }
 
       isKioskPaymentProcessing = false;
@@ -1343,9 +1391,7 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
     if (data.status !== "SUCCESS") {
       appendDebugLog(`예상치 못한 결제 응답: ${JSON.stringify(data)}`, "ERROR");
       console.error("Kiosk Payment unexpected response:", data);
-      playSpeech("결제에 실패했습니다.");
-      triggerErrorEdgeGlow();
-      showModal(false, { title: "결제에 실패했어요", message: "잠시 후 다시 시도해 주세요." });
+      showGenericPaymentFailure();
       isKioskPaymentProcessing = false;
       return;
     }
@@ -1361,9 +1407,8 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
   } catch (err) {
     appendDebugLog(`통신 에러 발생: ${err}`, "ERROR");
     console.error("Kiosk Payment error:", err);
-    triggerErrorEdgeGlow();
-    playSpeech("서버 연결에 실패했습니다.");
-    showModal(false, { title: "결제에 실패했어요", message: "서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요." });
+    showGenericPaymentFailure();
+    setKioskServerOnline(false); // 통신이 안 되면 화면을 "지금은 사용할 수 없습니다."로
   } finally {
     isKioskPaymentProcessing = false;
   }
@@ -1403,16 +1448,30 @@ function isUnregisteredCardDetail(detail) {
   return detail.includes("등록되지 않") || detail.includes("비활성화") || detail.includes("유효하지 않");
 }
 
-// 카드/QR 자체가 거절된 경우(미등록·비활성 회원·예전 QR 등) - 결제 응답과 메뉴 미선택 때 카드 확인이 같이 쓴다.
+// 정의된 것(잔액 부족 제외) 외 모든 실패는 같은 안내 - TTS "결제에 실패했습니다." + 두 줄(2026-12-13 사용자 요청).
+function showGenericPaymentFailure() {
+  playSpeech("결제에 실패했습니다.");
+  triggerErrorEdgeGlow();
+  showModal(false, { title: "결제에 실패했습니다.", message: "잠시 후 다시 시도해 주세요." });
+}
+
+// 카드/QR 자체가 거절된 경우 - 결제 응답과 메뉴 미선택 때 카드 확인이 같이 쓴다. 서버가 정한 문구 중
+// 미등록 카드 / 예전·시간 지난 QR / 이용이 안 열린 회원만 따로 안내하고, 나머지는 일반 실패로.
 function showCardRejected(detail) {
   if (isUnregisteredCardDetail(detail)) {
     playSpeech("등록되지 않은 카드입니다.");
     triggerErrorEdgeGlow();
     showModal(false, { title: "등록되지 않은 카드예요", message: "사무실에서 카드를 등록해 주세요." });
-  } else {
-    playSpeech("결제에 실패했습니다.");
+  } else if (detail.includes("QR")) {
+    playSpeech("QR을 다시 비춰 주세요.");
     triggerErrorEdgeGlow();
-    showModal(false, { title: "결제에 실패했어요", message: detail });
+    showModal(false, { title: "QR을 읽을 수 없어요", message: detail });
+  } else if (detail.includes("이용이 열리지 않은")) {
+    playSpeech("아직 이용할 수 없는 회원입니다.");
+    triggerErrorEdgeGlow();
+    showModal(false, { title: "아직 이용할 수 없어요", message: "교회 사무실에 문의해 주세요." });
+  } else {
+    showGenericPaymentFailure();
   }
 }
 

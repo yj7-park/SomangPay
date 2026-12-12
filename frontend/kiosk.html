@@ -18,7 +18,7 @@
   <script src="/app-env.js"></script>
   <script src="/src/env-badge.js"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261213_0130">
+  <link rel="stylesheet" href="src/style.css?v=20261213_0200">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261025_1500">
   <script src="jsQR.min.js"></script>
   <script>
@@ -73,6 +73,7 @@
       </div>
       <!-- 평소엔 오른쪽에 날짜·시간만 보이고, 앱바를 두 번 탭하면 아래 버튼들이 5초 동안 보인다
            (2026-12-13, kiosk.js initKioskHeaderClock, style.css .kiosk-header.show-actions). -->
+      <div class="kiosk-header-right">
       <div id="kiosk-header-clock" class="kiosk-header-clock" aria-live="off">
         <span id="kiosk-header-date" class="kiosk-header-date"></span>
         <span id="kiosk-header-time" class="kiosk-header-time"></span>
@@ -99,6 +100,7 @@
         <button onclick="openKioskAdminPinModal()" style="display: inline-flex; align-items: center; justify-content: center; background: none; border: none; color: var(--text-main); padding: 0.4rem 0.5rem; font-size: 1.3rem; cursor: pointer; min-height: 38px;" title="단말기 관리자 설정" data-icon="settings"></button>
         <!-- 화면 끄기(kiosk.js turnOffKioskScreen) - 검은 덮개 + 밝기 최저. 터치나 카드/QR 인식으로 켜진다. -->
         <button id="kiosk-screen-off-btn" onclick="turnOffKioskScreen()" style="display: inline-flex; align-items: center; justify-content: center; background: none; border: none; color: var(--text-main); padding: 0.4rem 0.5rem; font-size: 1.3rem; cursor: pointer; min-height: 38px;" title="화면 끄기" data-icon="power"></button>
+      </div>
       </div>
     </header>
 
@@ -456,6 +458,6 @@
        통일(#redesign) - formatHistoryTime(), kiosk.js의 loadRecentPaymentsHistory/
        addRecentPayment 참고. -->
   <script src="src/history-render.js?v=20260831_2306"></script>
-  <script src="src/kiosk.js?v=20261213_0130"></script>
+  <script src="src/kiosk.js?v=20261213_0200"></script>
 </body>
 </html>
