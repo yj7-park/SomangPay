@@ -483,7 +483,6 @@ async function startCameraScannerInner(silent, facingMode) {
     appendDebugLog(`📷 [QR 스캐너] 백그라운드 QR 스캐너 구동 완료. (${video.videoWidth}x${video.videoHeight})`);
 
     startQrFrameWatch(video, stream);
-    if (qrPowerSaving) applyQrFrameRate(true);
     scanQRCodeLoop(++qrLoopToken);
     updateQrAim();
   } catch (err) {
@@ -685,7 +684,6 @@ function handleDetectedQr(raw) {
   const detectedQr = (raw || "").trim();
   if (!detectedQr || qrScanCooldown) return;
   qrScanCooldown = true;
-  noteKioskActivity();
 
   appendDebugLog(`📷 [웹캠 QR 실시간 감지 완료!] QR 코드 데이터: ${detectedQr}`, "SUCCESS");
   console.log(`[QR Auto Detect] Data: ${detectedQr}`);
@@ -763,51 +761,10 @@ async function scanQRCodeLoop(token) {
   }
 
   if (isCameraScanning) {
-    if (qrPowerSaving) interval = QR_IDLE_SCAN_INTERVAL_MS;
     const wait = Math.max(0, interval - (Date.now() - started));
     setTimeout(() => scanQRCodeLoop(token), wait);
   }
 }
-
-// ---------------- QR 카메라 절전(2026-12-13) ----------------
-// 실측(갤럭시 탭 A11+, OTG 500mA 충전): QR 카메라를 켜 두면 충전이 거의 제자리(+30mA), 끄면 +170mA - 카메라와
-// 인식 계산이 가장 큰 소비였다. 그래서 1분 동안 아무도 화면을 만지지 않고 카드/QR도 안 읽히면 절전 상태로 둔다:
-// 카메라 프레임 10fps(applyConstraints) + 인식 500ms 간격. 해상도는 그대로(낮추면 20~30cm에서 QR을 못 읽음).
-// 화면 터치·키 입력(USB 스캐너)·카드/QR 인식·카메라 재시작이면 바로 원래대로(30fps, 80~120ms).
-const QR_IDLE_AFTER_MS = 60000;
-const QR_IDLE_SCAN_INTERVAL_MS = 500;
-const QR_IDLE_FRAME_RATE = 10;
-let qrPowerSaving = false;
-let qrIdleTimer = null;
-
-function applyQrFrameRate(saving) {
-  const track = videoStream && videoStream.getVideoTracks()[0];
-  if (!track || typeof track.applyConstraints !== "function") return;
-  const c = saving ? { frameRate: { max: QR_IDLE_FRAME_RATE } } : { frameRate: { max: 30 } };
-  track.applyConstraints(c).catch((e) => {
-    appendDebugLog(`📷 [QR 절전] 프레임 수 변경 실패(${e.name}) - 인식 간격만 조정`, "WARN");
-  });
-}
-
-function setQrPowerSaving(saving) {
-  if (qrPowerSaving === saving) return;
-  qrPowerSaving = saving;
-  if (!isCameraScanning) return; // 카메라가 꺼져 있으면(화면 끄기 등) 상태만 바꾸고 로그는 남기지 않는다
-  applyQrFrameRate(saving);
-  appendDebugLog(saving
-    ? `📷 [QR 절전] 1분간 사용 없음 - 절전(${QR_IDLE_FRAME_RATE}fps, ${QR_IDLE_SCAN_INTERVAL_MS}ms 간격)`
-    : "📷 [QR 절전] 사용 감지 - 정상 인식으로 복귀", "INFO");
-}
-
-function noteKioskActivity() {
-  setQrPowerSaving(false);
-  clearTimeout(qrIdleTimer);
-  qrIdleTimer = setTimeout(() => setQrPowerSaving(true), QR_IDLE_AFTER_MS);
-}
-
-document.addEventListener("pointerdown", noteKioskActivity, { capture: true, passive: true });
-document.addEventListener("keydown", noteKioskActivity, { capture: true });
-noteKioskActivity();
 
 // ---------------- QR 조준 안내(2026-11-16) ----------------
 // 키오스크 케이스(somangpay-hw KioskCase)는 태블릿을 거꾸로 달아 전면 카메라가 가로 화면 가운데 아래에 온다.
@@ -1327,7 +1284,6 @@ function simulateKioskPayment(outcome) {
 }
 
 async function triggerKioskPayment(cardUid, forceConfirm = false) {
-  noteKioskActivity();
   // 화면 끄기 상태에서 카드/QR이 들어오면 먼저 화면을 켠다 - 결과를 못 보는 채로 결제되지 않게.
   wakeKioskScreen();
   // 설정 진입 인증 창(QR·NFC 방식)이 떠 있으면 결제가 아니라 관리자 인증으로 보낸다(#admin-account).
