@@ -1110,7 +1110,11 @@ function updateCheckoutSummary() {
     }
   }
 
+  // 두 칸 목록(1·2번째 왼쪽, 3·4번째 오른쪽 - 위에서 아래로 먼저 채움): 열 방향으로 흐르는 grid라 행 수를 직접 정해 준다.
+  container.style.gridTemplateRows = `repeat(${Math.max(1, Math.ceil(container.children.length / 2))}, auto)`;
+
   if (count === 0) {
+    container.style.gridTemplateRows = "auto";
     container.innerHTML = cartEmptyRowHtml();
     totalDisplay.innerText = "0원";
   } else if (totalMax === totalMin) {
@@ -1371,7 +1375,7 @@ function cartEmptyRowHtml() {
   const err = Date.now() < noMenuErrorUntil ? " is-error" : "";
   return `<div class="cart-item cart-item--empty${err}">` +
     `<span class="cart-empty-default">선택된 메뉴가 없습니다.</span>` +
-    `<span class="cart-empty-error">메뉴를 선택하세요.</span></div>`;
+    `<span class="cart-empty-error">${kioskIcon("alert")} 메뉴를 선택하세요.</span></div>`;
 }
 
 // 메뉴 미선택 안내 - 전체화면 팝업은 과해서(#redesign) 결제 영역 안에서만 알린다.
