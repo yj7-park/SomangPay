@@ -1111,7 +1111,8 @@ function updateCheckoutSummary() {
   }
 
   // 두 칸 목록(1·2번째 왼쪽, 3·4번째 오른쪽 - 위에서 아래로 먼저 채움): 열 방향으로 흐르는 grid라 행 수를 직접 정해 준다.
-  container.style.gridTemplateRows = `repeat(${Math.max(1, Math.ceil(container.children.length / 2))}, auto)`;
+  // 최소 2행 - 두 건이면 둘 다 왼쪽 칸(오른쪽은 빔), 다섯 건 이상이면 ceil(n/2)행으로 늘어나 스크롤.
+  container.style.gridTemplateRows = `repeat(${Math.max(2, Math.ceil(container.children.length / 2))}, auto)`;
 
   if (count === 0) {
     container.style.gridTemplateRows = "auto";

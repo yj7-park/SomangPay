@@ -122,8 +122,8 @@
   `POST /api/payments/check-card`(결제·QR 소비 없이 카드/QR만 확인, 실패 detail은 /payments/pay와 같음, main.py `_resolve_payer`)를
   먼저 부르고 통과하면 메뉴 안내. 메뉴 안내는 노란 가장자리 글로우 + 빈 줄 "선택된 메뉴가 없습니다."가 3초간 노란 경고 아이콘 + "메뉴를 선택하세요."로
   바뀌었다 스르륵 돌아온다(`flashNoMenuHint`, `.cart-item--empty.is-error`). 기본 메뉴로 되돌리지 않는다(빈 줄이 사라지므로).
-  장바구니 행은 `이름 X수량` | 금액(굵게, 오른쪽). 목록은 두 칸 grid(열 방향으로 흐름: 1·2번째 왼쪽, 3·4번째 오른쪽, 사이 3em) -
-  `grid-auto-flow: column`이라 행 수(ceil(n/2))를 updateCheckoutSummary가 `grid-template-rows`로 정한다. 오류 문구 서식은 예전 힌트와
+  장바구니 행은 `이름 X수량` | 금액(굵게, 오른쪽). 목록은 두 칸 grid(열 방향으로 흐름: 1·2번째 왼쪽, 3·4번째 오른쪽, 사이 1.5em,
+  두 건이면 둘 다 왼쪽) - `grid-auto-flow: column`이라 행 수(max(2, ceil(n/2)))를 updateCheckoutSummary가 `grid-template-rows`로 정한다. 오류 문구 서식은 예전 힌트와
   같은 노랑(--accent-amber) + 경고 아이콘.
 
 ### 6. dev 전용 서버 (PWA/HTTPS 테스트용)
