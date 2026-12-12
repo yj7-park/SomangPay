@@ -243,6 +243,10 @@
   **QR 카메라 절전(2026-12-13)**: 실측(OTG 500mA 충전)에서 카메라를 켜 두면 충전이 거의 제자리(+30mA), 끄면 +170mA라, 1분간 화면 터치·키 입력·
   카드/QR 인식이 없으면 `setQrPowerSaving(true)` - 프레임 10fps(`applyConstraints`) + 인식 500ms 간격. 해상도는 그대로(낮추면 20~30cm에서 못 읽음).
   터치·키·인식·결제 시도(`noteKioskActivity`)면 바로 30fps/80~120ms로 복귀. 디버그 로그 "[QR 절전]".
+  **화면 끄기 = 절전(2026-12-13)**: `turnOffKioskScreen`이 QR 카메라를 끄고(`qrSuspendedForScreenOff`, 기억값은 그대로) `wakeKioskScreen`이 다시 연다.
+  카드 리더는 APK `MainActivity.setScreenDimmed`가 `cardReaderManager.onPause()/onResume()`(앱 내려갈 때와 같은 경로)으로 멈추고 되살린다 -
+  꺼진 동안 액티비티가 resume돼도 안 연다(`screenDimmed`/`activityResumed`). 그래서 새 APK에선 꺼진 화면을 **터치로만** 깨운다(옛 APK는 카드로도).
+  깨운 직후 0.4초는 투명 덮개가 터치를 받아 아래 버튼이 안 눌린다. 페이지를 새로 불러오면 `setScreenDimmed(false)`로 네이티브 절전을 푼다.
   kiosk.html 뒤쪽 마크업이 닫히지 않은 div 안으로 파싱돼서(body 직속처럼 보여도 숨은 모달 안) JS가 이 상자를 body 끝으로 옮긴다.
 - **홈 화면에 앱 설치 버튼(2026-11-15, #pwa-install, `src/pwa-install.js`)**: 피드백 1위가 "PWA 설치가 안 된다"였는데
   운영 /user는 크롬 설치 조건을 통과한다(설치 오류 없음, beforeinstallprompt 발생) - 막히는 건 카카오톡·네이버 등 앱 안

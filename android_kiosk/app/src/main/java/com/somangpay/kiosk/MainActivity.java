@@ -307,6 +307,10 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         }
     }
 
+    // 키오스크 "화면 끄기" 중인지(setScreenDimmed), 액티비티가 resume 상태인지 - 둘 다일 때만 카드 리더를 연다.
+    private boolean screenDimmed = false;
+    private boolean activityResumed = false;
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -321,7 +325,8 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         if (qrScannerView != null && qrScannerView.getVisibility() == View.VISIBLE) {
             qrScannerView.resume();
         }
-        cardReaderManager.onResume();
+        activityResumed = true;
+        if (!screenDimmed) cardReaderManager.onResume();
         // 배터리 최적화/문자 권한 설정 화면에서 돌아왔을 때 설정 탭 "문자 발송" 표시를 갱신.
         if (BuildConfig.SMS_DETECT_ENABLED) notifySmsSenderStatusChanged();
         // 발송이 켜진 기기라면 앱을 열 때마다 서비스를 다시 깨운다(시스템이 죽였을 수도 있음).
@@ -338,6 +343,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         if (qrScannerView != null) {
             qrScannerView.pause();
         }
+        activityResumed = false;
         cardReaderManager.onPause();
     }
 
@@ -473,10 +479,22 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
 
     // 키오스크 "화면 끄기" 버튼(kiosk.js turnOffKioskScreen)이 호출 - 기기 관리자 권한 없이는 화면을 실제로
     // 끌 수 없어서 이 창의 밝기만 최저로 내린다(웹이 검은 덮개를 함께 띄움). false면 시스템 밝기로 되돌린다.
+    // 화면을 끄는 동안엔 카드 리더도 멈춘다(2026-12-13, 절전) - 앱이 내려갈 때(onPause)와 같은 경로로 세션을 닫고,
+    // 켤 때 onResume과 같은 경로로 다시 연다(세션을 열 때 setInterface로 토글을 초기화하므로 꽂힌 채 재개해도 읽힌다).
+    // 꺼진 동안 액티비티가 onResume되어도(시스템 창 등) 리더는 켜지 않는다. 그래서 꺼진 화면은 터치로만 깨운다.
     void setScreenDimmed(boolean dim) {
         android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.screenBrightness = dim ? 0.0f : android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
         getWindow().setAttributes(lp);
+        if (dim && !screenDimmed) {
+            screenDimmed = true;
+            cardReaderManager.onPause();
+            Log.i(TAG, "Screen dimmed - card reader paused");
+        } else if (!dim && screenDimmed) {
+            screenDimmed = false;
+            if (activityResumed) cardReaderManager.onResume();
+            Log.i(TAG, "Screen restored - card reader resumed=" + activityResumed);
+        }
     }
 
     // NFC 칩을 눌렀을 때 KioskWebAppInterface.retryCardReader()에서 호출

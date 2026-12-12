@@ -1820,6 +1820,10 @@ setInterval(() => {
 // 카드/QR이 인식되면 바로 켠다 - 꺼진 화면에서 결제가 조용히 처리되지 않게 결제 진입(triggerKioskPayment)
 // 맨 위에서 먼저 깨운다.
 let kioskScreenOff = false;
+let qrSuspendedForScreenOff = false;
+let kioskScreenWakeTimer = null; // 화면 끄기 때문에 꺼 둔 QR 카메라 - 켤 때 다시 연다
+// 페이지를 새로 불러오면(새로고침·버전 갱신) JS는 화면 켜짐 상태로 시작하므로 네이티브 밝기·리더 절전도 풀어 둔다.
+setTimeout(() => { if (!kioskScreenOff) setKioskNativeScreenDimmed(false); }, 0);
 
 function setKioskNativeScreenDimmed(dim) {
   if (window.AndroidInterface && typeof window.AndroidInterface.setScreenDimmed === "function") {
@@ -1833,18 +1837,48 @@ function turnOffKioskScreen() {
   // 숨겨진 모달 안에 들어가 있으면(kiosk.html 마크업이 꼬였을 때) 크기 0으로 그려져 안 보인다 - body 직속으로.
   if (overlay.parentElement !== document.body) document.body.appendChild(overlay);
   kioskScreenOff = true;
+  clearTimeout(kioskScreenWakeTimer);
+  overlay.style.background = "#000";
+  overlay.style.color = "rgba(255,255,255,0.18)";
   overlay.style.display = "flex";
+  // 절전(2026-12-13): QR 카메라를 끈다(켜 둔 기억값은 그대로 - 켤 때 다시 연다). 카드 리더는 새 APK의
+  // setScreenDimmed(true)가 같이 멈춘다 - 그래서 꺼진 화면은 터치로만 깨운다(옛 APK는 리더가 계속 돌아 카드로도 깸).
+  if (!kioskTestMode && (isCameraScanning || isQrStartPending())) {
+    stopCameraScanner({ keepReaderPaused: true, reason: "화면 끄기" });
+    qrSuspendedForScreenOff = true;
+  }
   setKioskNativeScreenDimmed(true);
-  appendDebugLog("[화면] 화면 끄기 - 터치하거나 카드/QR을 인식하면 켜집니다.", "INFO");
+  appendDebugLog("[화면] 화면 끄기 - 카메라·카드 리더 절전, 터치하면 켜집니다.", "INFO");
 }
 
 function wakeKioskScreen() {
   if (!kioskScreenOff) return;
   kioskScreenOff = false;
   const overlay = document.getElementById("kiosk-screen-off-overlay");
-  if (overlay) overlay.style.display = "none";
-  setKioskNativeScreenDimmed(false);
+  // 깨우는 터치(연달아 두 번 누름 포함)가 아래 메뉴 버튼으로 넘어가지 않게 0.4초 동안 투명한 덮개로 받아낸다.
+  if (overlay) {
+    overlay.style.background = "transparent";
+    overlay.style.color = "transparent";
+    clearTimeout(kioskScreenWakeTimer);
+    kioskScreenWakeTimer = setTimeout(() => {
+      if (kioskScreenOff) return;
+      overlay.style.display = "none";
+      overlay.style.background = "#000";
+      overlay.style.color = "rgba(255,255,255,0.18)";
+    }, 400);
+  }
+  setKioskNativeScreenDimmed(false); // 새 APK: 카드 리더도 여기서 다시 열림
   appendDebugLog("[화면] 화면 켜짐", "INFO");
+  if (qrSuspendedForScreenOff) {
+    qrSuspendedForScreenOff = false;
+    if (document.hidden) {
+      qrSuspendedForHidden = true; // 보이게 되면 resumeQrScannerAfterHidden이 연다
+    } else {
+      startCameraScanner(true).then(() => {
+        if (!isCameraScanning && !isQrStartPending()) reenableReaderAfterCamera();
+      });
+    }
+  }
 }
 
 // 덮개를 누른 터치가 아래 버튼까지 전달되지 않게 기본 동작을 막고 화면만 켠다.
