@@ -792,7 +792,8 @@ function applyQrFrameRate(saving) {
 function setQrPowerSaving(saving) {
   if (qrPowerSaving === saving) return;
   qrPowerSaving = saving;
-  if (isCameraScanning) applyQrFrameRate(saving);
+  if (!isCameraScanning) return; // 카메라가 꺼져 있으면(화면 끄기 등) 상태만 바꾸고 로그는 남기지 않는다
+  applyQrFrameRate(saving);
   appendDebugLog(saving
     ? `📷 [QR 절전] 1분간 사용 없음 - 절전(${QR_IDLE_FRAME_RATE}fps, ${QR_IDLE_SCAN_INTERVAL_MS}ms 간격)`
     : "📷 [QR 절전] 사용 감지 - 정상 인식으로 복귀", "INFO");
