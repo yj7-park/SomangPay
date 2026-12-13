@@ -2270,28 +2270,10 @@ body[data-theme="dark"] .pending-action-banner {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 충전 대기 제외 버튼(2026-12-10) - 입금 안내 줄 오른쪽 작은 테두리 버튼. */
-.ucp-when-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: auto;
-  min-width: 0;
-}
-.ucp-when-row .ucp-when { margin-bottom: 0; min-width: 0; }
-.ucp-exclude {
-  flex-shrink: 0;
-  min-height: 0;
-  padding: 0.15rem 0.6rem;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+/* 충전 대기 제외 버튼(2026-12-13) - 충전하기 왼쪽, 같은 높이의 주황 버튼(.ucp-actions 1fr | 1.8fr). */
+.ucp-btn.ucp-btn-exclude {
+  background: #ea580c;
   color: #fff;
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.4;
 }
 .deposit-exclude-option {
   display: flex;

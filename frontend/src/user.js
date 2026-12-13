@@ -1665,18 +1665,24 @@ function renderPendingDepositCard() {
   // 제외(2026-12-10)는 그 입금이 매칭된 본인에게만 - 가족 입금은 본인이 판단할 수 없다(서버도 본인만 허용).
   const canExclude = loggedInUser && d.matched_user_id === loggedInUser.id;
   const excludeBtn = canExclude
-    ? `<button type="button" class="ucp-exclude" onclick="openDepositExclude(${d.id})">제외</button>` : "";
+    ? `<button type="button" class="ucp-btn ucp-btn-exclude" onclick="openDepositExclude(${d.id})">제외</button>` : "";
   const head = armed
     ? `<div class="ucp-when">입금 확인 · ${when}</div>
        <div class="ucp-title">${amount}원을 충전할까요?</div>`
-    : `<div class="ucp-when-row"><div class="ucp-when">${amount}원 입금 확인 · ${when}${more}</div>${excludeBtn}</div>
+    : `<div class="ucp-when">${amount}원 입금 확인 · ${when}${more}</div>
        <div class="ucp-title">충전을 완료해 주세요</div>`;
   const actions = armed
     ? `<div class="ucp-actions">
          <button type="button" class="ucp-btn ucp-btn-cancel" onclick="armPendingDeposit(null)">취소</button>
          <button type="button" class="ucp-btn" onclick="confirmPendingDeposit(${d.id}, this)">충전하기</button>
        </div>`
-    : `<button type="button" class="ucp-btn" onclick="armPendingDeposit(${d.id})">충전하기</button>`;
+    : excludeBtn
+      // 제외는 충전하기 왼쪽에 같은 높이로(2026-12-13 사용자 요청 - 작은 테두리 버튼은 안 보였다).
+      ? `<div class="ucp-actions">
+           ${excludeBtn}
+           <button type="button" class="ucp-btn" onclick="armPendingDeposit(${d.id})">충전하기</button>
+         </div>`
+      : `<button type="button" class="ucp-btn" onclick="armPendingDeposit(${d.id})">충전하기</button>`;
 
   slot.innerHTML = `
     <div class="ucp-top">${head}${actions}</div>
