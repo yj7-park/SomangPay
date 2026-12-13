@@ -312,7 +312,7 @@ def _activation_call(fn, *args):
 @app.post("/api/users/activation/request", response_model=schemas.ActivationRequestResponse)
 async def request_activation_code(req: schemas.ActivationRequest, db: Session = Depends(get_db)):
     user = _activation_user(db, req.phone)
-    row = _activation_call(account_activation.request_code, db, user)
+    row = _activation_call(account_activation.request_code, db, user, req.reset)
     await notify_admins(["sms"])  # 발송 기기(APK)가 다음 폴링을 기다리지 않고 바로 가져가게
     return schemas.ActivationRequestResponse(request_id=row.id, phone_masked=account_activation.mask_phone(user.phone))
 
@@ -1439,7 +1439,7 @@ def admin_account_login(req: schemas.AdminAccountLoginRequest, db: Session = Dep
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="관리자 권한이 없는 계정이에요. 교회 사무실에 문의해 주세요.")
     if account_activation.needs_activation(user):
-        raise HTTPException(status_code=400, detail="아직 비밀번호를 정하지 않았어요. 회원 앱에서 먼저 로그인해 비밀번호를 정해 주세요.")
+        raise HTTPException(status_code=400, detail="아직 비밀번호를 정하지 않았어요. 아래 '비밀번호를 잊어버렸어요'를 눌러 문자 인증 후 정해 주세요.")
     stored_pass = user.password_hash or ""
     if not req.password or not security.verify_password(req.password, stored_pass):
         raise HTTPException(status_code=400, detail="비밀번호가 맞지 않아요.")
@@ -1517,6 +1517,27 @@ async def update_admin_privilege(user_id: int, req: schemas.AdminPrivilegeUpdate
     await notify_admins(["users", "settings"])
     return {"success": True, "is_admin": user.is_admin,
             "message": f"{user.name}님에게 관리자 권한을 {'주었습니다' if user.is_admin else '회수했습니다'}."}
+
+@app.post("/api/admin/users/{user_id}/password-reset")
+async def admin_reset_user_password(user_id: int, db: Session = Depends(get_db),
+                                    _admin: models.User = Depends(require_admin_auth)):
+    """회원 상세 "비밀번호 초기화"(2026-12-13): 비밀번호만 지워 가입 전 상태(password_set False)로 돌린다 -
+    다음 로그인 때 문자 인증 → 새 비밀번호 설정. 잔액·상태·관리자 권한·결제 QR·로그인된 기기는 그대로."""
+    user = db.get(models.User, user_id)
+    if not user or user.role == "ADMIN":
+        raise HTTPException(status_code=404, detail="회원을 찾을 수 없습니다.")
+    if not user.password_set:
+        return {"success": True, "message": f"{user.name}님은 아직 비밀번호를 정하지 않았어요. 다음 로그인 때 문자 인증으로 정하게 돼요."}
+    # 관리자 앱은 계정으로만 들어오므로(2026-12-08) 들어갈 수 있는 마지막 관리자의 비밀번호는 못 지운다.
+    if user.is_admin:
+        others = admin_auth.eligible_admins_query(db, "admin_app").filter(models.User.id != user.id).first()
+        if others is None:
+            raise HTTPException(status_code=400, detail="관리자 앱에 들어올 수 있는 마지막 관리자라 비밀번호를 초기화할 수 없어요.")
+    user.password_hash = None
+    user.password_set = False
+    db.commit()
+    await notify_admins(["users", "settings"])
+    return {"success": True, "message": f"{user.name}님 비밀번호를 초기화했어요. 다음 로그인 때 문자 인증 후 새 비밀번호를 정해요."}
 
 # ================= UNMANNED KIOSK PAYMENT API =================
 

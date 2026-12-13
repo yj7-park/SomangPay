@@ -295,6 +295,32 @@ async function userLogin() {
   }
 }
 
+// "비밀번호를 잊어버렸어요" - 입력한 번호를 먼저 확인(없는 번호/정지 안내는 로그인과 같게)한 뒤 문자 인증으로.
+async function startForgotPassword() {
+  const phone = document.getElementById("login-phone").value.trim();
+  if (!phone) {
+    showLoginError("휴대폰 번호를 먼저 입력해 주세요.");
+    document.getElementById("login-phone").focus();
+    return;
+  }
+  clearLoginError();
+  try {
+    const res = await fetch(`${API_BASE}/users/login/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showLoginError(typeof data.detail === "string" ? data.detail : "휴대폰 번호를 확인하지 못했어요.");
+      return;
+    }
+    startActivation(phone, data.next !== "verify");
+  } catch (e) {
+    showLoginError("서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
+  }
+}
+
 // ============ 앱 계정 활성화(#activation) - 문자 인증번호 → 비밀번호 설정 ============
 // 서버 로직은 backend services/account_activation.py. 인증 문자는 관리자 APK가 문자 대기열에서
 // 가져가 보내므로 몇 초~20초쯤 걸릴 수 있다 - 상태를 2초마다 확인하다가 실제로 발송된 순간부터
@@ -337,9 +363,11 @@ function setActivationTimer(text, warn = false) {
   el.classList.toggle("is-warn", warn);
 }
 
-function startActivation(phone) {
+// reset=true: 로그인 화면 "비밀번호를 잊어버렸어요"(2026-12-13) - 비밀번호를 정한 회원도 같은 문자 인증 → 새 비밀번호.
+function startActivation(phone, reset = false) {
   stopActivationTimers();
-  _activation = { phone, requestId: null, token: null, pollTimer: null, tickTimer: null, expiresAt: 0, sendingSince: 0 };
+  _activation = { phone, reset, requestId: null, token: null, pollTimer: null, tickTimer: null, expiresAt: 0, sendingSince: 0 };
+  document.getElementById("act-pw-title").textContent = reset ? "새 비밀번호 정하기" : "비밀번호 정하기";
   // 서버 응답 전에도 받는 번호가 보이게 - 응답이 실패하면 "-로 보냈어요"처럼 비어 보이던 문제.
   const d = phone.replace(/\D/g, "");
   document.getElementById("act-phone-masked").textContent = d.length === 11 ? `${d.slice(0, 3)}-****-${d.slice(7)}` : phone;
@@ -360,7 +388,7 @@ async function requestActivationCode() {
     const res = await fetch(`${API_BASE}/users/activation/request`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone: _activation.phone }),
+      body: JSON.stringify({ phone: _activation.phone, reset: !!_activation.reset }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {

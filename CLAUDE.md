@@ -489,6 +489,12 @@
   대기열에 넣는다 - 2분(`SEND_TIMEOUT_SECONDS`) 안에 못 나가면 실패로 보고 그 문자는 CANCELED(뒤늦게
   엉뚱한 번호가 가지 않게). 그래도 운영에 발송 기기(관리자 APK) 하나는 항상 깨어 있어야 한다. 카드/키오스크
   결제는 `password_set`과 무관(`status`만 봄). 관리자 화면 발송 목록에선 인증번호를 가린다.
+- **비밀번호 초기화(2026-12-13)**: ① 회원·관리자 로그인 화면 "비밀번호를 잊어버렸어요"(번호 입력 후) → `/users/login/check` →
+  `/users/activation/request {reset:true}`(비밀번호를 정한 회원도 인증번호를 받음) → 같은 verify/complete. **인증을 마치기 전엔 옛
+  비밀번호가 그대로**라 남이 번호만 넣어 잠글 수 없다. 이미 정했던 회원은 complete 때 결제 QR 키도 새로(비밀번호 변경과 같게).
+  관리자 앱은 같은 단계를 로그인 화면 안 폼(`admin-act-*`, admin.js `startAdminForgotPassword`)으로 하고 끝나면 새 비밀번호로 바로 관리자 로그인.
+  ② 관리자 회원 상세 "문자 보내기" 위 "비밀번호 초기화" → `POST /api/admin/users/{id}/password-reset` - 비밀번호만 지워
+  가입 전(`password_set` False, hash NULL)으로. 잔액·상태·권한·QR·로그인된 기기는 그대로, 마지막 관리자는 400.
 - **미완료 충전 안내(#deposit-reminder)**: 회원에게 매칭된 PENDING 입금이 24시간 넘게 확정 안 되면
   문자 1회(`bank_transactions.reminder_sent_at`, 7일 넘은 건은 제외). 기동 시 뜨는 루프가 10분마다
   `services/deposit_reminder.send_due_reminders` - 워커 4개가 같이 돌아도 조건부 UPDATE로 한 번만.

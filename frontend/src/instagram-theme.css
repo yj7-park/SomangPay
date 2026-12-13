@@ -1042,3 +1042,9 @@ html.pwa-inset-fallback .admin-login-page > .ig-login-wrapper { padding-top: cal
 body[data-theme="dark"] .admin-login-notice strong { color: #a9b6f0; }
 /* 로그인 화면(z-index 1250) 위에 떠야 하는 창 - 앱 설치 안내, 알림 */
 body.page-admin #pwa-guide-modal, body.page-admin #generic-alert-modal { z-index: 1300; }
+
+/* "비밀번호를 잊어버렸어요"(2026-12-13) - 회원·관리자 로그인 버튼 아래 가운데 링크 */
+.ig-forgot-btn {
+  align-self: center;
+  margin-top: 0.4rem;
+}

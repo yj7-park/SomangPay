@@ -86,8 +86,12 @@ def _sms_state(row: models.UserActivationCode, sms: models.SmsOutbox, now: datet
     return "sending", 0
 
 
-def request_code(db: Session, user: models.User) -> models.UserActivationCode:
-    if not needs_activation(user):
+def request_code(db: Session, user: models.User, reset: bool = False) -> models.UserActivationCode:
+    """reset=True: 로그인 화면 "비밀번호를 잊어버렸어요"(2026-12-13) - 비밀번호를 정한 회원도 같은 문자 인증을 거쳐
+    새 비밀번호를 정한다. 인증을 마치기 전엔 옛 비밀번호가 그대로라, 남이 번호만 넣어 잠가 버릴 수는 없다."""
+    if user.role == "ADMIN":
+        raise ActivationError("이 계정은 비밀번호를 바꿀 수 없어요.")
+    if not reset and not needs_activation(user):
         raise ActivationError("이미 비밀번호를 정한 계정이에요. 비밀번호로 로그인해 주세요.")
     if not can_activate(user):
         raise ActivationError("이용이 정지된 계정이에요. 교회 사무실에 문의해 주세요.", 403)
@@ -178,14 +182,18 @@ def complete(db: Session, activation_token: str, new_password: str) -> models.Us
     user = db.get(models.User, user_id)
     if not user or not can_activate(user):
         raise ActivationError("계정을 찾을 수 없어요. 교회 사무실에 문의해 주세요.", 404)
-    if not needs_activation(user):
-        raise ActivationError("이미 비밀번호를 정한 계정이에요. 비밀번호로 로그인해 주세요.")
+    # 비밀번호를 이미 정한 회원은 "비밀번호를 잊어버렸어요"로 온 경우다 - 이 토큰은 방금 문자 인증을 통과해야만
+    # 받으므로 그대로 새 비밀번호를 받는다. 비밀번호 변경과 같게 결제 QR 키도 새로(앱이 QR 화면을 열 때 다시 받음).
+    was_set = bool(user.password_set)
     password = (new_password or "").strip()
     if len(password) < PASSWORD_MIN_LEN:
         raise ActivationError(f"비밀번호는 {PASSWORD_MIN_LEN}자 이상으로 정해 주세요.")
     user.password_hash = security.hash_password(password)
     user.password_set = True
     user.status = "ACTIVE"  # 비활성 회원은 가입을 마치면 활성(2026-12-03)
+    if was_set:
+        from app.services import dynamic_qr
+        dynamic_qr.revoke_all(db, user.id, commit=False)
     db.commit()
     db.refresh(user)
     return user

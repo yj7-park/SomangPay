@@ -459,6 +459,7 @@ class SmsSenderStatus(BaseModel):
 
 class ActivationRequest(BaseModel):
     phone: str
+    reset: bool = False  # True = 비밀번호를 잊어버렸어요(비밀번호를 정한 회원도 인증번호를 받음)
 
 class ActivationRequestResponse(BaseModel):
     request_id: int

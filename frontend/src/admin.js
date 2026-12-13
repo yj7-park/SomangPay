@@ -807,6 +807,219 @@ async function submitAdminAccountLogin(btn) {
   if (btn) await withButtonLock(btn, run); else await run();
 }
 
+// ============ 로그인 화면 "비밀번호를 잊어버렸어요"(2026-12-13) ============
+// 회원 앱(user.js startActivation)과 같은 서버 흐름: /users/login/check → /users/activation/request(reset) →
+// status 폴링(관리자 APK가 문자를 실제로 보낸 순간부터 1분) → verify → complete(새 비밀번호) → 그 비밀번호로 /admin/login.
+let _adminAct = null; // { phone, requestId, token, pollTimer, tickTimer, expiresAt, sendingSince }
+
+function setAdminActError(message, id = "admin-act-error") {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = message || "";
+  el.hidden = !message;
+}
+
+function setAdminActTimer(text, warn = false) {
+  const el = document.getElementById("admin-act-timer");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("is-warn", !!warn);
+}
+
+function showAdminLoginStep(step) {
+  document.getElementById("admin-account-login-section").style.display = step === "login" ? "" : "none";
+  document.getElementById("admin-act-verify").style.display = step === "verify" ? "" : "none";
+  document.getElementById("admin-act-password").style.display = step === "password" ? "" : "none";
+}
+
+function stopAdminActTimers() {
+  if (!_adminAct) return;
+  clearInterval(_adminAct.pollTimer);
+  clearInterval(_adminAct.tickTimer);
+  _adminAct.pollTimer = _adminAct.tickTimer = null;
+}
+
+async function startAdminForgotPassword() {
+  const phone = (document.getElementById("admin-login-phone").value || "").replace(/\D/g, "");
+  if (!phone) {
+    showAdminPinError("휴대폰 번호를 먼저 입력해 주세요.");
+    document.getElementById("admin-login-phone").focus();
+    return;
+  }
+  clearAdminPinError();
+  let next;
+  try {
+    const res = await fetch(`${API_BASE}/users/login/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAdminPinError(typeof data.detail === "string" ? data.detail : "휴대폰 번호를 확인하지 못했어요.");
+      return;
+    }
+    next = data.next;
+  } catch (e) {
+    showAdminPinError("서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    return;
+  }
+  stopAdminActTimers();
+  _adminAct = { phone, reset: next !== "verify", requestId: null, token: null, pollTimer: null, tickTimer: null, expiresAt: 0, sendingSince: 0 };
+  document.getElementById("admin-act-phone-masked").textContent = phone.length === 11 ? `${phone.slice(0, 3)}-****-${phone.slice(7)}` : phone;
+  document.getElementById("admin-act-code").value = "";
+  setAdminActError("");
+  showAdminLoginStep("verify");
+  requestAdminActCode();
+}
+
+async function requestAdminActCode() {
+  if (!_adminAct) return;
+  stopAdminActTimers();
+  setAdminActError("");
+  document.getElementById("admin-act-resend-btn").disabled = true;
+  document.getElementById("admin-act-verify-btn").disabled = false;
+  setAdminActTimer("인증 문자를 보내는 중이에요…");
+  try {
+    const res = await fetch(`${API_BASE}/users/activation/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: _adminAct.phone, reset: _adminAct.reset }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setAdminActTimer("");
+      setAdminActError(data.detail || "인증 문자를 보내지 못했어요.");
+      document.getElementById("admin-act-resend-btn").disabled = false;
+      return;
+    }
+    if (data.phone_masked) document.getElementById("admin-act-phone-masked").textContent = data.phone_masked;
+    _adminAct.requestId = data.request_id;
+    _adminAct.sendingSince = Date.now();
+    pollAdminActStatus();
+    _adminAct.pollTimer = setInterval(pollAdminActStatus, 2000);
+  } catch (e) {
+    setAdminActTimer("");
+    setAdminActError("서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    document.getElementById("admin-act-resend-btn").disabled = false;
+  }
+}
+
+async function pollAdminActStatus() {
+  if (!_adminAct || !_adminAct.requestId) return;
+  try {
+    const res = await fetch(`${API_BASE}/users/activation/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: _adminAct.phone, request_id: _adminAct.requestId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !_adminAct) return;
+    if (data.state === "sending") {
+      if (Date.now() - _adminAct.sendingSince > 20000) setAdminActTimer("문자 발송이 늦어지고 있어요. 조금만 기다려 주세요…");
+      return;
+    }
+    clearInterval(_adminAct.pollTimer);
+    _adminAct.pollTimer = null;
+    if (data.state === "sent") {
+      _adminAct.expiresAt = Date.now() + data.expires_in * 1000;
+      tickAdminActTimer();
+      _adminAct.tickTimer = setInterval(tickAdminActTimer, 500);
+      document.getElementById("admin-act-code").focus();
+    } else {
+      setAdminActTimer(data.state === "expired" ? "인증 시간이 지났어요." : "인증 문자를 보내지 못했어요. 다시 받아 주세요.", true);
+      document.getElementById("admin-act-resend-btn").disabled = false;
+    }
+  } catch (e) { /* 다음 폴링에서 다시 */ }
+}
+
+function tickAdminActTimer() {
+  if (!_adminAct) return;
+  const left = Math.max(0, Math.ceil((_adminAct.expiresAt - Date.now()) / 1000));
+  if (left <= 0) {
+    clearInterval(_adminAct.tickTimer);
+    _adminAct.tickTimer = null;
+    setAdminActTimer("인증 시간(1분)이 지났어요. 인증번호를 다시 받아 주세요.", true);
+    document.getElementById("admin-act-resend-btn").disabled = false;
+    return;
+  }
+  setAdminActTimer(`남은 시간 0:${String(left).padStart(2, "0")}`, left <= 10);
+}
+
+async function submitAdminActCode() {
+  if (!_adminAct || !_adminAct.requestId) return;
+  const code = document.getElementById("admin-act-code").value.trim();
+  if (code.length !== 6) { setAdminActError("인증번호 6자리를 입력해 주세요."); return; }
+  const btn = document.getElementById("admin-act-verify-btn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/users/activation/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: _adminAct.phone, request_id: _adminAct.requestId, code }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setAdminActError(data.detail || "인증번호를 확인하지 못했어요.");
+      if (/다시 받아/.test(data.detail || "")) document.getElementById("admin-act-resend-btn").disabled = false;
+      else btn.disabled = false;
+      return;
+    }
+    stopAdminActTimers();
+    _adminAct.token = data.activation_token;
+    document.getElementById("admin-act-pw").value = "";
+    document.getElementById("admin-act-pw2").value = "";
+    setAdminActError("", "admin-act-pw-error");
+    showAdminLoginStep("password");
+    document.getElementById("admin-act-pw").focus();
+  } catch (e) {
+    setAdminActError("서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    btn.disabled = false;
+  }
+}
+
+async function submitAdminActPassword() {
+  if (!_adminAct || !_adminAct.token) return;
+  const pw = document.getElementById("admin-act-pw").value.trim();
+  const pw2 = document.getElementById("admin-act-pw2").value.trim();
+  if (pw.length < 4) { setAdminActError("비밀번호는 4자 이상으로 정해 주세요.", "admin-act-pw-error"); return; }
+  if (pw !== pw2) { setAdminActError("두 비밀번호가 서로 달라요. 다시 확인해 주세요.", "admin-act-pw-error"); return; }
+  const btn = document.getElementById("admin-act-complete-btn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/users/activation/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ activation_token: _adminAct.token, new_password: pw }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setAdminActError(data.detail || "비밀번호를 정하지 못했어요.", "admin-act-pw-error");
+      return;
+    }
+    // 새 비밀번호로 바로 관리자 로그인(관리자 권한이 없으면 로그인 화면에 그 안내가 뜬다).
+    const phone = _adminAct.phone;
+    _adminAct = null;
+    showAdminLoginStep("login");
+    document.getElementById("admin-login-phone").value = formatPhoneDisplay ? formatPhoneDisplay(phone) : phone;
+    document.getElementById("admin-login-password").value = pw;
+    await submitAdminAccountLogin(null);
+  } catch (e) {
+    setAdminActError("서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.", "admin-act-pw-error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function cancelAdminAct() {
+  stopAdminActTimers();
+  _adminAct = null;
+  setAdminActError("");
+  showAdminLoginStep("login");
+}
+
 function logoutAdmin() {
   adminToken = null;
   isAdminAuthenticated = false;
@@ -2513,6 +2726,28 @@ function renderDetailAdminSwitch(user) {
   btn.classList.toggle("is-on", on);
   btn.setAttribute("aria-checked", on ? "true" : "false");
   document.getElementById("detail-member-admin-label").innerText = on ? "있음" : "없음";
+}
+
+// 회원 상세 "비밀번호 초기화"(2026-12-13) - 비밀번호만 지워 가입 전 상태로(다음 로그인 때 문자 인증 → 새 비밀번호).
+async function resetDetailUserPassword() {
+  const user = users.find(u => u.id === currentDetailUserId);
+  if (!user) return;
+  const msg = `${user.name}님 비밀번호를 초기화할까요?\n다음 로그인 때 문자 인증을 받고 새 비밀번호를 정하게 돼요.\n잔액·상태·권한은 그대로예요.`;
+  if (!(await showConfirmModal(msg))) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/users/${user.id}/password-reset`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(data.message || "비밀번호를 초기화했어요.");
+      await loadAdminUsers();
+      renderMemberDetail();
+    } else if (res.status !== 401) {
+      await showAlertModal(`처리 실패: ${data.detail || '오류 발생'}`);
+    }
+  } catch (err) {
+    console.error("resetDetailUserPassword error:", err);
+    await showAlertModal("서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
+  }
 }
 
 async function toggleDetailUserAdmin() {
