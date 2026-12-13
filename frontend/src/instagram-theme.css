@@ -393,7 +393,7 @@ button:not(:disabled):not([aria-disabled="true"]):active,
 /* 채운(브랜드색/앰버 등 배경이 있는) 버튼은 글자색(흰색) 덮개를 쓰면 밝아져서 "비활성"처럼
    흐려 보인다 - 이쪽은 테마와 상관없이 검정 덮개로 살짝 어둡게 눌린다. :is()로 묶어 위 공통
    규칙보다 우선순위를 높였다(공통 쪽이 button 태그 선택자만큼 더 구체적이라). */
-:is(.btn-primary, .btn-senior, .touch-qty-btn, .ig-login-btn, .ucp-btn-exclude):not(:disabled):not([aria-disabled="true"]):active {
+:is(.btn-primary, .btn-senior, .touch-qty-btn, .ig-login-btn):not(:disabled):not([aria-disabled="true"]):active {
   box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, 0.16);
 }
 /* 카드 가로폭을 꽉 채우는 목록 행 버튼은 축소하면 카드 테두리와 사이가 벌어져 어색하다 -
