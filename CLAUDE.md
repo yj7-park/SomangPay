@@ -500,7 +500,7 @@
   ② 관리자 회원 상세 "문자 보내기" 위 "비밀번호 초기화" → `POST /api/admin/users/{id}/password-reset` - 비밀번호만 지워
   가입 전(`password_set` False, hash NULL)으로. 잔액·상태·권한·QR·로그인된 기기는 그대로, 마지막 관리자는 400.
 - **미완료 충전 안내(#deposit-reminder)**: 회원에게 매칭된 PENDING 입금이 24시간 넘게 확정 안 되면
-  문자 1회(`bank_transactions.reminder_sent_at`, 7일 넘은 건은 제외). 기동 시 뜨는 루프가 10분마다
+  문자 1회(`bank_transactions.reminder_sent_at`, 7일 넘은 건은 제외). 마지막 줄은 앱 '제외' 안내 + 헌금 계좌 아님 안내(2026-12-14 사용자 문구). 기동 시 뜨는 루프가 10분마다
   `services/deposit_reminder.send_due_reminders` - 워커 4개가 같이 돌아도 조건부 UPDATE로 한 번만.
   **문자에 링크를 넣지 않는다**(2026-10-25) - 링크 + 로그인/결제 문자는 스미싱 형식이라 운영 주소가
   Google 세이프 브라우징 "위험한 사이트"로 걸렸다. 본인 입금이 아니면 교회 사무실로 연락받는다.
