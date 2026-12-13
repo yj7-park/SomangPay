@@ -967,6 +967,28 @@ class KioskWebAppInterface implements Runnable {
         activity.runOnUiThread(() -> activity.setScreenDimmed(dim));
     }
 
+    // 배터리 상태(2026-12-14) - kiosk.js가 1분마다 읽어 서버로 보내고 관리자 앱 키오스크 목록에 보인다.
+    // 고정(sticky) ACTION_BATTERY_CHANGED 인텐트라 리시버 등록 없이 마지막 값을 바로 읽는다.
+    @android.webkit.JavascriptInterface
+    public String getBatteryStatus() {
+        try {
+            android.content.Intent b = activity.registerReceiver(null,
+                    new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if (b == null) return "";
+            int level = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+            int scale = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+            int status = b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+            int plugged = b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
+            if (level < 0 || scale <= 0) return "";
+            int pct = Math.round(level * 100f / scale);
+            boolean charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                    || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
+            return "{\"level\":" + pct + ",\"charging\":" + charging + ",\"plugged\":" + (plugged != 0) + "}";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     @android.webkit.JavascriptInterface
     public void setOrientation(String mode) {
         // Activity API는 메인 스레드에서만 호출 가능 - JS 인터페이스 콜백은 별도 스레드에서 실행됨

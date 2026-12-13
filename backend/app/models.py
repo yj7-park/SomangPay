@@ -203,6 +203,10 @@ class KioskDevice(Base):
     offline_marked_at = Column(DateTime, nullable=True)
     offline_alert = Column(String(10), nullable=True)  # pending | sent | skipped
     status_alerted_at = Column(DateTime, nullable=True)
+    # 배터리(2026-12-14) - 키오스크가 WS {"type":"battery"}로 보낸 마지막 값(관리자 앱 키오스크 목록 표시용).
+    battery_level = Column(Integer, nullable=True)  # 0~100
+    battery_charging = Column(Boolean, nullable=True)  # 충전기 연결(충전 중/완충)
+    battery_updated_at = Column(DateTime, nullable=True)
 
     merchant = relationship("Merchant", back_populates="kiosk_devices")
 

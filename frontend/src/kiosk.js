@@ -1069,6 +1069,7 @@ const kioskRealtime = createRealtimeClient({
   // 하트비트를 멈추고 즉시 오프라인으로 표기한다.
   onOpen: () => {
     kioskRealtime.send({ type: "visibility", hidden: document.hidden });
+    reportKioskBattery(true);
   },
   // 서버 통신 상태 - 소켓이 열리면 사용 가능, 끊기고 5초 안에 다시 안 붙으면 사용 불가(짧은 재연결엔 깜빡이지 않게).
   onStatusChange: (status) => {
@@ -1103,6 +1104,39 @@ function setKioskServerOnline(online) {
   }
 }
 window.addEventListener("offline", () => setKioskServerOnline(false));
+
+// ─── 배터리 상태 보고(2026-12-14) ───
+// 관리자 앱 키오스크 목록에 충전 중 여부·배터리 %를 보이려고 1분마다 WS로 보낸다(값이 같으면 5분에 한 번만).
+// APK는 네이티브 getBatteryStatus(), 브라우저는 Battery Status API(없으면 보내지 않음).
+let _lastBatterySent = null;
+let _lastBatterySentAt = 0;
+async function readKioskBattery() {
+  try {
+    if (window.AndroidInterface && typeof window.AndroidInterface.getBatteryStatus === "function") {
+      const raw = window.AndroidInterface.getBatteryStatus();
+      if (raw) {
+        const b = JSON.parse(raw);
+        return { level: b.level, charging: !!(b.charging || b.plugged) };
+      }
+    }
+    if (navigator.getBattery) {
+      const b = await navigator.getBattery();
+      return { level: Math.round(b.level * 100), charging: !!b.charging };
+    }
+  } catch (_) { /* 못 읽으면 보내지 않음 */ }
+  return null;
+}
+async function reportKioskBattery(force = false) {
+  const b = await readKioskBattery();
+  if (!b || typeof b.level !== "number") return;
+  const key = `${b.level}|${b.charging}`;
+  const now = Date.now();
+  if (!force && key === _lastBatterySent && now - _lastBatterySentAt < 5 * 60 * 1000) return;
+  kioskRealtime.send({ type: "battery", level: b.level, charging: b.charging }); // 소켓이 닫혀 있으면 버려지고 다시 열릴 때 onOpen이 보낸다
+  _lastBatterySent = key;
+  _lastBatterySentAt = now;
+}
+setInterval(() => { reportKioskBattery(); }, 60 * 1000);
 
 function reportKioskVisibility() {
   kioskRealtime.send({ type: "visibility", hidden: document.hidden });

@@ -158,6 +158,9 @@ class AdminKioskResponse(BaseModel):
     # 설정 진입 방식 - 고른 값("pin"/"account")과 실제 적용값(관리자 회원이 없으면 pin)
     admin_auth_mode: str = "account"
     admin_auth_effective: str = "account"
+    battery_level: Optional[int] = None
+    battery_charging: Optional[bool] = None
+    battery_updated_at: Optional[UTCDatetime] = None
     sales: KioskSalesSummary
 
 class AdminKioskStatus(BaseModel):
@@ -167,6 +170,9 @@ class AdminKioskStatus(BaseModel):
     device_uuid: str
     is_online: bool = False
     last_seen_at: Optional[UTCDatetime] = None
+    battery_level: Optional[int] = None
+    battery_charging: Optional[bool] = None
+    battery_updated_at: Optional[UTCDatetime] = None
 
 # 키오스크별 결제 이력(영구 보존, 기간 제한 없이 커서 페이지네이션으로 지연 로드) - 키오스크
 # 화면의 "최근 결제 내역" 패널과 관리자 키오스크 상세 화면이 공유하는 응답. HistoryItemResponse

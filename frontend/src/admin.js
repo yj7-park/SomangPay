@@ -4264,14 +4264,34 @@ async function loadKioskStatuses() {
     kiosks.forEach(k => {
       const s = byId.get(k.id);
       if (!s) return;
-      if (k.is_online !== s.is_online || k.last_seen_at !== s.last_seen_at) changed = true;
+      if (k.is_online !== s.is_online || k.last_seen_at !== s.last_seen_at
+        || k.battery_level !== s.battery_level || k.battery_charging !== s.battery_charging) changed = true;
       k.is_online = s.is_online;
       k.last_seen_at = s.last_seen_at;
+      k.battery_level = s.battery_level;
+      k.battery_charging = s.battery_charging;
+      k.battery_updated_at = s.battery_updated_at;
     });
     if (changed) renderKioskList();
   } catch (err) {
     console.error("Failed to load kiosk statuses:", err);
   }
+}
+
+// 키오스크 배터리 표시(2026-12-14) - 키오스크가 1분마다 보내는 마지막 값. 오프라인이면 마지막 값을 흐리게.
+// 20% 이하인데 충전 중이 아니면 빨간색.
+function kioskBatteryHtml(k) {
+  if (typeof k.battery_level !== "number") return "";
+  const lvl = Math.max(0, Math.min(100, k.battery_level));
+  const charging = !!k.battery_charging;
+  const cls = ["kiosk-battery"];
+  if (charging) cls.push("is-charging");
+  else if (lvl <= 20) cls.push("is-low");
+  if (!k.is_online) cls.push("is-stale");
+  const fillW = Math.max(1, Math.round(14 * lvl / 100));
+  const icon = `<svg class="kiosk-battery-icon" viewBox="0 0 22 12" aria-hidden="true"><rect x="0.75" y="0.75" width="18" height="10.5" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="19.6" y="3.8" width="1.9" height="4.4" rx="0.8" fill="currentColor"/><rect x="2.75" y="2.75" width="${fillW}" height="6.5" rx="1" fill="currentColor"/></svg>`;
+  const title = k.battery_updated_at ? ` title="${formatDateTimeKST(k.battery_updated_at)} 기준"` : "";
+  return `<span class="${cls.join(" ")}"${title}>${icon}${lvl}%${charging ? ' <span class="kiosk-battery-chg">⚡충전 중</span>' : ''}</span>`;
 }
 
 async function loadKiosks() {
@@ -4397,7 +4417,7 @@ function renderKioskFeed() {
           <div class="kiosk-card-name">
             <span class="kiosk-online-dot ${k.is_online ? 'is-online' : ''}"></span>${escapeHtml(k.device_name || '이름 없는 단말기')}
           </div>
-          <div class="kiosk-card-sub">${k.is_online ? '온라인' : (k.last_seen_at ? `마지막 접속 ${formatDateTimeKST(k.last_seen_at)}` : '접속 기록 없음')}</div>
+          <div class="kiosk-card-sub">${k.is_online ? '온라인' : (k.last_seen_at ? `마지막 접속 ${formatDateTimeKST(k.last_seen_at)}` : '접속 기록 없음')}${kioskBatteryHtml(k)}</div>
         </div>
         <div class="kiosk-card-sales">
           <div class="kiosk-card-sales-label">오늘 매출</div>
@@ -4468,6 +4488,7 @@ function renderKioskDetail() {
       <div class="kiosk-online-status" style="margin-bottom: 0.8rem;">
         <span class="kiosk-online-dot ${k.is_online ? 'is-online' : ''}"></span>
         ${k.is_online ? '온라인' : (k.last_seen_at ? `오프라인 · 마지막 접속 ${formatDateTimeKST(k.last_seen_at)}` : '오프라인 · 접속 기록 없음')}
+        ${kioskBatteryHtml(k)}
       </div>
 
       <label class="form-label">키오스크 ID</label>

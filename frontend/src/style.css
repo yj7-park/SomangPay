@@ -3588,6 +3588,22 @@ body[data-theme="light"] .section-title {
   background: var(--text-dim, var(--text-muted));
   flex-shrink: 0;
 }
+/* 키오스크 배터리(2026-12-14, admin.js kioskBatteryHtml) - 상태 줄 뒤에 붙는다. */
+.kiosk-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.6rem;
+  font-weight: 600;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kiosk-battery-icon { width: 1.35em; height: auto; flex-shrink: 0; }
+.kiosk-battery.is-charging { color: var(--accent-emerald); }
+.kiosk-battery.is-low { color: var(--accent-rose, #f43f5e); }
+.kiosk-battery.is-stale { opacity: 0.5; }
+.kiosk-battery-chg { font-weight: 600; }
 .kiosk-online-dot.is-online {
   background: var(--accent-emerald);
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);

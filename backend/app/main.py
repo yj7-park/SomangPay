@@ -2514,7 +2514,13 @@ async def ws_kiosk(websocket: WebSocket, device_uuid: str = Query(...), db: Sess
             data = json.loads(raw)
         except (ValueError, TypeError):
             return
-        if not isinstance(data, dict) or data.get("type") != "visibility":
+        if not isinstance(data, dict):
+            return
+        if data.get("type") == "battery":
+            if _save_kiosk_battery(db, device_uuid, data.get("level"), data.get("charging")):
+                await notify_admins(["stats"])  # 충전기 연결/해제·10% 단위 변화만 바로 알림(나머지는 30초 폴링)
+            return
+        if data.get("type") != "visibility":
             return
         new_fg = not bool(data.get("hidden"))
         if new_fg == foreground["v"]:
@@ -2547,6 +2553,30 @@ def _touch_kiosk_last_seen(db: Session, device_uuid: str):
         db.commit()
     except Exception:
         db.rollback()
+
+def _save_kiosk_battery(db: Session, device_uuid: str, level, charging) -> bool:
+    """키오스크가 보낸 배터리 상태 저장(2026-12-14). 충전기 연결 상태가 바뀌었거나 10% 단위 구간이
+    바뀌었으면 True(관리자 화면에 바로 갱신 신호)."""
+    try:
+        level = int(level)
+    except (TypeError, ValueError):
+        return False
+    if not 0 <= level <= 100:
+        return False
+    charging = bool(charging)
+    try:
+        device = db.query(models.KioskDevice).filter(models.KioskDevice.device_uuid == device_uuid).first()
+        if not device:
+            return False
+        prev_level, prev_charging = device.battery_level, device.battery_charging
+        device.battery_level = level
+        device.battery_charging = charging
+        device.battery_updated_at = datetime.datetime.utcnow()
+        db.commit()
+        return prev_charging != charging or prev_level is None or prev_level // 10 != level // 10
+    except Exception:
+        db.rollback()
+        return False
 
 def _expire_kiosk_last_seen(db: Session, device_uuid: str):
     """키오스크 화면이 백그라운드로 갔을 때 호출 - last_seen_at을 온라인 TTL 밖으로 밀어
@@ -2792,6 +2822,9 @@ def admin_list_kiosks(db: Session = Depends(get_db), _admin: models.User = Depen
             last_seen_at=device.last_seen_at,
             admin_auth_mode=admin_auth.kiosk_configured_mode(device),
             admin_auth_effective=admin_auth.kiosk_effective_mode(db, device),
+            battery_level=device.battery_level,
+            battery_charging=device.battery_charging,
+            battery_updated_at=device.battery_updated_at,
             sales=schemas.KioskSalesSummary(
                 today=_kiosk_sales_for(db, device.id, period_starts["today"]),
                 this_week=_kiosk_sales_for(db, device.id, period_starts["this_week"]),
@@ -2810,6 +2843,9 @@ def admin_list_kiosk_statuses(db: Session = Depends(get_db), _admin: models.User
         models.KioskDevice.id,
         models.KioskDevice.device_uuid,
         models.KioskDevice.last_seen_at,
+        models.KioskDevice.battery_level,
+        models.KioskDevice.battery_charging,
+        models.KioskDevice.battery_updated_at,
     ).order_by(models.KioskDevice.id.asc()).all()
     return [
         schemas.AdminKioskStatus(
@@ -2817,6 +2853,9 @@ def admin_list_kiosk_statuses(db: Session = Depends(get_db), _admin: models.User
             device_uuid=row.device_uuid,
             is_online=_kiosk_is_online_at(row.last_seen_at),
             last_seen_at=row.last_seen_at,
+            battery_level=row.battery_level,
+            battery_charging=row.battery_charging,
+            battery_updated_at=row.battery_updated_at,
         )
         for row in rows
     ]

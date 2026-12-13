@@ -426,6 +426,10 @@
   핑퐁 방지: 5분 유예, 복구는 끊김을 실제로 보낸 경우에만, 키오스크별 마지막 알림 뒤 30분은 새 끊김을 미뤘다가(그 사이 붙으면 조용히
   지움) 쿨다운 뒤에도 끊겨 있으면 보냄, 처음 표시할 때 이미 1시간 넘게 조용했던 기기는 알리지 않음(skipped). 상태 컬럼
   `offline_marked_at`/`offline_alert`/`status_alerted_at`, 전이는 조건부 UPDATE. 화면을 끄거나 백그라운드로 보내도 5분 뒤 끊김으로 잡힌다.
+- **키오스크 배터리(2026-12-14)**: kiosk.js가 WS 연결 때 + 1분마다(값이 같으면 5분에 한 번) `{"type":"battery", level, charging}`을 보내고
+  `ws_kiosk`가 `kiosk_devices.battery_level/battery_charging/battery_updated_at`에 저장(충전기 연결 변화·10% 구간 변화면 `notify_admins(["stats"])`).
+  값은 APK 1.0.56+ `AndroidInterface.getBatteryStatus()`(sticky ACTION_BATTERY_CHANGED, 충전 = 충전 중/완충), 없으면 `navigator.getBattery()`.
+  관리자 앱 키오스크 목록·상세 상태 줄 뒤에 `kioskBatteryHtml`(충전 중 초록 ⚡, 20% 이하 빨강, 오프라인이면 마지막 값 흐리게) - `/admin/kiosks/status` 경량 폴링도 같이 준다.
 - 무거운 `GET /api/admin/kiosks`(단말기당 매출 집계 쿼리 4개)와 분리해서, 온라인 점만
   갱신하는 경량 `GET /api/admin/kiosks/status`가 있다. `admin.js`의 30초 폴링과 "stats"
   실시간 갱신은 키오스크 탭을 실제로 보고 있을 때가 아니면 이 경량 쪽만 쓴다.
