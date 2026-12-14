@@ -1,17 +1,17 @@
 {
   "kiosk": {
-    "versionCode": 56,
-    "versionName": "1.0.56",
+    "versionCode": 57,
+    "versionName": "1.0.57",
     "apkUrl": "/SomangPayKiosk.apk"
   },
   "admin": {
-    "versionCode": 56,
-    "versionName": "1.0.56",
+    "versionCode": 57,
+    "versionName": "1.0.57",
     "apkUrl": "/SomangPayAdmin.apk"
   },
   "user": {
-    "versionCode": 56,
-    "versionName": "1.0.56",
+    "versionCode": 57,
+    "versionName": "1.0.57",
     "apkUrl": "/SomangPayUser.apk"
   }
 }
