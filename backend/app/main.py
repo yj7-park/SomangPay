@@ -2517,8 +2517,16 @@ async def ws_kiosk(websocket: WebSocket, device_uuid: str = Query(...), db: Sess
         if not isinstance(data, dict):
             return
         if data.get("type") == "battery":
-            if _save_kiosk_battery(db, device_uuid, data.get("level"), data.get("charging")):
+            changed, alert = _save_kiosk_battery(db, device_uuid, data.get("level"), data.get("charging"))
+            if changed:
                 await notify_admins(["stats"])  # 충전기 연결/해제·10% 단위 변화만 바로 알림(나머지는 30초 폴링)
+            if alert:
+                title, body, kid = alert
+                try:
+                    await run_in_threadpool(lambda: send_push_to_admins(db, title, body, category="kiosk", entity_id=kid))
+                except Exception as e:
+                    print(f"kiosk battery push error: {e}")
+                await notify_admins_alert(title, body, category="kiosk", entity_id=kid)
             return
         if data.get("type") != "visibility":
             return
@@ -2554,29 +2562,63 @@ def _touch_kiosk_last_seen(db: Session, device_uuid: str):
     except Exception:
         db.rollback()
 
-def _save_kiosk_battery(db: Session, device_uuid: str, level, charging) -> bool:
-    """키오스크가 보낸 배터리 상태 저장(2026-12-14). 충전기 연결 상태가 바뀌었거나 10% 단위 구간이
-    바뀌었으면 True(관리자 화면에 바로 갱신 신호)."""
+KIOSK_BATTERY_ALERT_LEVELS = (50, 25)  # 이 값 이하로 떨어질 때 관리자 알림(2026-12-14 사용자 요청)
+KIOSK_BATTERY_ALERT_RESET_MARGIN = 5  # 기준 + 5%p 넘게 올라가야 그 기준을 다시 알린다(49↔51 왔다갔다 핑퐁 방지)
+
+
+def _kiosk_battery_alert_text(name: str, threshold: int, level: int, charging: bool):
+    if threshold <= 25:
+        title = "키오스크 배터리 부족"
+        tail = "충전기를 연결했는데도 줄고 있어요. 충전기·케이블을 확인해 주세요." if charging \
+            else "곧 꺼질 수 있으니 충전기를 연결해 주세요."
+    else:
+        title = "키오스크 배터리 50% 이하"
+        tail = "충전기를 연결했는데도 줄고 있어요. 충전기·케이블을 확인해 주세요." if charging \
+            else "충전기를 연결해 주세요."
+    return title, f"{name} 배터리가 {level}%예요. {tail}"
+
+
+def _save_kiosk_battery(db: Session, device_uuid: str, level, charging):
+    """키오스크가 보낸 배터리 상태 저장(2026-12-14). (changed, alert)를 돌려준다.
+    changed: 충전기 연결 상태나 10% 단위 구간이 바뀜(관리자 화면에 바로 갱신 신호).
+    alert: 50%/25% 이하로 새로 떨어졌으면 (제목, 내용, 키오스크 id), 아니면 None.
+    알림 상태는 battery_alert_level(이미 알린 가장 낮은 기준)로 한 번씩만 - 기준 + 5%p 넘게 오르면 풀린다.
+    처음 받은 값(이전 값 없음)은 알리지 않고 상태만 맞춘다(배포 직후 이미 낮던 키오스크가 한꺼번에 울리지 않게)."""
     try:
         level = int(level)
     except (TypeError, ValueError):
-        return False
+        return False, None
     if not 0 <= level <= 100:
-        return False
+        return False, None
     charging = bool(charging)
     try:
         device = db.query(models.KioskDevice).filter(models.KioskDevice.device_uuid == device_uuid).first()
         if not device:
-            return False
+            return False, None
         prev_level, prev_charging = device.battery_level, device.battery_charging
+        alerted = device.battery_alert_level
+        # 다시 충분히 오른 기준은 풀어 준다.
+        while alerted is not None and level > alerted + KIOSK_BATTERY_ALERT_RESET_MARGIN:
+            higher = [t for t in KIOSK_BATTERY_ALERT_LEVELS if t > alerted]
+            alerted = min(higher) if higher else None
+        crossed = [t for t in KIOSK_BATTERY_ALERT_LEVELS if level <= t and (alerted is None or t < alerted)]
+        alert = None
+        if crossed:
+            threshold = min(crossed)
+            alerted = threshold
+            if prev_level is not None:
+                alert = (*_kiosk_battery_alert_text(device.device_name or f"키오스크 {device.id}",
+                                                    threshold, level, charging), device.id)
         device.battery_level = level
         device.battery_charging = charging
         device.battery_updated_at = datetime.datetime.utcnow()
+        device.battery_alert_level = alerted
         db.commit()
-        return prev_charging != charging or prev_level is None or prev_level // 10 != level // 10
+        changed = prev_charging != charging or prev_level is None or prev_level // 10 != level // 10
+        return changed, alert
     except Exception:
         db.rollback()
-        return False
+        return False, None
 
 def _expire_kiosk_last_seen(db: Session, device_uuid: str):
     """키오스크 화면이 백그라운드로 갔을 때 호출 - last_seen_at을 온라인 TTL 밖으로 밀어

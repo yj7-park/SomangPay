@@ -430,6 +430,8 @@
   `ws_kiosk`가 `kiosk_devices.battery_level/battery_charging/battery_updated_at`에 저장(충전기 연결 변화·10% 구간 변화면 `notify_admins(["stats"])`).
   값은 APK 1.0.56+ `AndroidInterface.getBatteryStatus()`(sticky ACTION_BATTERY_CHANGED, 충전 = 충전 중/완충), 없으면 `navigator.getBattery()`.
   관리자 앱 키오스크 목록·상세 상태 줄 뒤에 `kioskBatteryHtml`(충전 중 초록 ⚡, 20% 이하 빨강, 오프라인이면 마지막 값 흐리게) - `/admin/kiosks/status` 경량 폴링도 같이 준다.
+  **배터리 부족 알림**: 50% 이하·25% 이하로 떨어질 때 관리자에게 한 번씩(웹푸시 + 관리자 APK, category `kiosk`, `_save_kiosk_battery`).
+  `battery_alert_level`에 이미 알린 기준을 두고 기준 + 5%p 넘게 올라야 풀린다(49↔51 핑퐁 방지). 이전 값이 없는 첫 보고는 알리지 않음. 충전 중인데 떨어지면 충전기 확인 문구.
 - 무거운 `GET /api/admin/kiosks`(단말기당 매출 집계 쿼리 4개)와 분리해서, 온라인 점만
   갱신하는 경량 `GET /api/admin/kiosks/status`가 있다. `admin.js`의 30초 폴링과 "stats"
   실시간 갱신은 키오스크 탭을 실제로 보고 있을 때가 아니면 이 경량 쪽만 쓴다.

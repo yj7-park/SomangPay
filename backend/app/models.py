@@ -207,6 +207,8 @@ class KioskDevice(Base):
     battery_level = Column(Integer, nullable=True)  # 0~100
     battery_charging = Column(Boolean, nullable=True)  # 충전기 연결(충전 중/완충)
     battery_updated_at = Column(DateTime, nullable=True)
+    # 배터리 부족 알림(2026-12-14) - 이미 알린 가장 낮은 기준(50/25, NULL = 없음). 다시 5%p 넘게 오르면 풀린다.
+    battery_alert_level = Column(Integer, nullable=True)
 
     merchant = relationship("Merchant", back_populates="kiosk_devices")
 

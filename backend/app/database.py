@@ -326,6 +326,9 @@ def _migrate_and_seed():
             ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS battery_charging BOOLEAN;
             ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS battery_updated_at TIMESTAMP;
         """, "kiosk_devices battery columns")
+        _run_migration_step(db, """
+            ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS battery_alert_level INTEGER;
+        """, "kiosk_devices battery alert column")
         # 메뉴 순서·설명·최대 주문 수량(2026-12-13). 순서가 없던 기존 메뉴는 id 순으로 채운다.
         _run_migration_step(db, """
             ALTER TABLE products ADD COLUMN IF NOT EXISTS sort_order INTEGER;
