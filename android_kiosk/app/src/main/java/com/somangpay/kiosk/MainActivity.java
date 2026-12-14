@@ -100,6 +100,9 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         // (90도 회전으로 세로가 되지는 않음). 시스템 자동회전 잠금 설정과 무관하게 센서를 따른다.
         if (BuildConfig.KIOSK_LOCKDOWN_ENABLED) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            // 화면 켜짐 유지(2026-12-14): 태블릿 "화면 자동 꺼짐"으로 화면이 꺼지면 WebView가 멈춰 서버 연결이 끊기고
+            // 관리자 앱에 오프라인으로 뜬다(식당 키오스크). 절전은 앱의 "화면 끄기"(밝기 0, setScreenDimmed)로 한다 - 연결은 유지.
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
 
         mainHandler = new Handler(Looper.getMainLooper());

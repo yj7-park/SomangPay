@@ -649,6 +649,24 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", suspendQrScannerForHidden);
 window.addEventListener("pageshow", resumeQrScannerAfterHidden);
 
+// 화면 켜짐 유지(2026-12-14): 태블릿 "화면 자동 꺼짐"으로 화면이 꺼지면 페이지가 멈춰 서버 연결이 끊기고 관리자 앱에
+// 오프라인으로 뜬다. 새 APK는 네이티브 FLAG_KEEP_SCREEN_ON으로 막고, 옛 APK·브라우저는 Screen Wake Lock으로 요청한다
+// (페이지가 숨겨지면 브라우저가 풀어 버리므로 다시 보일 때 다시 잡는다). 절전은 "화면 끄기"(밝기 0) 버튼으로.
+let kioskWakeLock = null;
+async function requestKioskWakeLock() {
+  if (!("wakeLock" in navigator) || document.hidden || (kioskWakeLock && !kioskWakeLock.released)) return;
+  try {
+    kioskWakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {
+    kioskWakeLock = null;
+  }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) requestKioskWakeLock(); });
+window.addEventListener("pageshow", requestKioskWakeLock);
+// 사용자 동작이 있어야 잡히는 브라우저도 있어 첫 터치 때도 한 번 더 시도한다.
+document.addEventListener("pointerdown", requestKioskWakeLock, { passive: true });
+requestKioskWakeLock();
+
 // QR 인식 엔진(2026-11-16, "QR이 잘 안 찍힌다"): 안드로이드 크롬/웹뷰에 내장된 BarcodeDetector(구글 인식 엔진)를
 // 먼저 쓰고, 없거나 QR을 지원 안 하면 jsQR로 내려간다. 예전엔 jsQR로 1280x720 전체를 초당 4번만 훑었다.
 // - 내장 엔진: video를 그대로 넘기고 끝나는 대로 다음 프레임(최소 80ms 간격).

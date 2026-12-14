@@ -245,6 +245,9 @@
   꺼진 동안 액티비티가 resume돼도 안 연다(`screenDimmed`/`activityResumed`). 그래서 새 APK에선 꺼진 화면을 **터치로만** 깨운다(옛 APK는 카드로도).
   깨운 직후 0.4초는 투명 덮개가 터치를 받아 아래 버튼이 안 눌린다. 페이지를 새로 불러오면 `setScreenDimmed(false)`로 네이티브 절전을 푼다.
   kiosk.html 뒤쪽 마크업이 닫히지 않은 div 안으로 파싱돼서(body 직속처럼 보여도 숨은 모달 안) JS가 이 상자를 body 끝으로 옮긴다.
+  **화면 켜짐 유지(2026-12-14)**: 태블릿 "화면 자동 꺼짐"으로 화면이 꺼지면 WebView가 멈춰 소켓이 끊기고 5분 뒤 오프라인 알림이 갔다(식당 키오스크,
+  접속 기록에 재접속 시도조차 없음). kiosk 플레이버 APK(1.0.57+)가 `FLAG_KEEP_SCREEN_ON`, kiosk.js가 `navigator.wakeLock`(옛 APK·브라우저용)으로 막는다.
+  절전은 "화면 끄기"(밝기 0)로 - 이건 연결을 유지한다.
 - **홈 화면에 앱 설치 버튼(2026-11-15, #pwa-install, `src/pwa-install.js`)**: 피드백 1위가 "PWA 설치가 안 된다"였는데
   운영 /user는 크롬 설치 조건을 통과한다(설치 오류 없음, beforeinstallprompt 발생) - 막히는 건 카카오톡·네이버 등 앱 안
   브라우저, 아이폰(자동 설치 창 없음), 메뉴를 못 찾는 경우. 로그인 화면 아래 버튼 + 내 정보 설정 행이 `beforeinstallprompt`가
