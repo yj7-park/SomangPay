@@ -1,0 +1,12 @@
+[Unit]
+Description=SomangPay kiosk remote control relay (scrcpy over Tailscale adb)
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/kiosk-remote.env
+ExecStart=%h/kiosk-remote/venv/bin/python %h/somangpay/tools/kiosk-remote/relay.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -435,6 +435,15 @@
   관리자 앱 키오스크 목록·상세 상태 줄 뒤에 `kioskBatteryHtml`(충전 중 초록 ⚡, 20% 이하 빨강, 오프라인이면 마지막 값 흐리게) - `/admin/kiosks/status` 경량 폴링도 같이 준다.
   **배터리 부족 알림**: 50% 이하·25% 이하로 떨어질 때 관리자에게 한 번씩(웹푸시 + 관리자 APK, category `kiosk`, `_save_kiosk_battery`).
   `battery_alert_level`에 이미 알린 기준을 두고 기준 + 5%p 넘게 올라야 풀린다(49↔51 핑퐁 방지). 이전 값이 없는 첫 보고는 알리지 않음. 충전 중인데 떨어지면 충전기 확인 문구.
+- **키오스크 원격 조작(2026-12-15, `tools/kiosk-remote/`)**: 관리자 앱 키오스크 상세 "원격 조작 → 화면 열기"로 태블릿 화면을 실시간으로 보고 터치한다.
+  운영 서버엔 Tailscale/adb가 없어서(개인 tailnet에 결제 서버를 넣지 않기로) **중계는 dev 인스턴스**에서 돈다: systemd user `kiosk-remote.service`
+  (`relay.py`, 127.0.0.1:8765, dev nginx `/kiosk-remote/` → wss) → Tailscale userspace SOCKS5(127.0.0.1:18081) → 태블릿 adb(:5555) → scrcpy-server v3.3.4
+  (`~/kiosk-remote/`, `fetch-server.sh`가 받고 SHA-256 확인, H.264 1280px 30fps). 운영 백엔드는 `kiosk_devices.remote_host`(Tailscale IP, 상세에서 입력, 100.64.0.0/10만)와
+  `POST /api/admin/kiosks/{id}/remote-session`(1분·1회용 HMAC 접속권, `.env` `KIOSK_REMOTE_URL`/`KIOSK_REMOTE_SECRET` - 비면 503)만 맡는다. 중계 비밀키는
+  dev `~/.config/kiosk-remote.env`의 `KIOSK_REMOTE_SECRETS`(운영,dev 두 개). 브라우저는 WebCodecs로 디코딩(H.264 없는 Playwright 크로미움은 안내 문구만),
+  조작은 JSON(touch/key/back/text/scroll/reset/panel)만 중계가 scrcpy 제어 메시지로 바꿔 통과. 키오스크당 세션 1개, 최대 30분. dev 인스턴스가 꺼지면 원격 조작만 안 된다.
+  adb 키는 dev 서버 `~/.android/adbkey`(태블릿에서 "항상 허용"됨). 태블릿 Tailscale: somangpay-kiosk-1 = 100.114.117.46(USIM·문자 발송, 식당 키오스크),
+  kiosk-2 = 100.74.251.29(식당 키오스크1).
 - 무거운 `GET /api/admin/kiosks`(단말기당 매출 집계 쿼리 4개)와 분리해서, 온라인 점만
   갱신하는 경량 `GET /api/admin/kiosks/status`가 있다. `admin.js`의 30초 폴링과 "stats"
   실시간 갱신은 키오스크 탭을 실제로 보고 있을 때가 아니면 이 경량 쪽만 쓴다.

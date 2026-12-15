@@ -1,8 +1,12 @@
 import asyncio
 import datetime
+import base64
+import hashlib
 import hmac
+import ipaddress
 import json
 import os
+import secrets
 import time
 import uuid
 from typing import List, Optional
@@ -2867,6 +2871,7 @@ def admin_list_kiosks(db: Session = Depends(get_db), _admin: models.User = Depen
             battery_level=device.battery_level,
             battery_charging=device.battery_charging,
             battery_updated_at=device.battery_updated_at,
+            remote_host=device.remote_host,
             sales=schemas.KioskSalesSummary(
                 today=_kiosk_sales_for(db, device.id, period_starts["today"]),
                 this_week=_kiosk_sales_for(db, device.id, period_starts["this_week"]),
@@ -2952,12 +2957,51 @@ async def admin_update_kiosk(
         if req.admin_auth_mode not in admin_auth.METHODS:
             raise HTTPException(status_code=400, detail="방식은 pin 또는 account만 가능합니다.")
         device.admin_auth_mode = req.admin_auth_mode
+    if req.remote_host is not None:
+        host = req.remote_host.strip()
+        if host:
+            try:
+                ok = ipaddress.ip_address(host) in ipaddress.ip_network("100.64.0.0/10")
+            except ValueError:
+                ok = False
+            if not ok:
+                raise HTTPException(status_code=400, detail="원격 조작 주소는 Tailscale IP(100.x.x.x)만 넣을 수 있어요.")
+        device.remote_host = host or None
 
     db.commit()
     db.refresh(device)
     await notify_admins(["stats"])
     await notify_kiosk(device.device_uuid, ["menu"])
     return {"success": True, "message": "키오스크 설정을 저장했습니다."}
+
+KIOSK_REMOTE_URL = os.getenv("KIOSK_REMOTE_URL", "").strip()
+KIOSK_REMOTE_SECRET = os.getenv("KIOSK_REMOTE_SECRET", "").strip()
+
+
+@app.post("/api/admin/kiosks/{device_id}/remote-session")
+def admin_kiosk_remote_session(
+    device_id: int,
+    db: Session = Depends(get_db),
+    _admin: models.User = Depends(require_admin_auth),
+):
+    """키오스크 원격 조작(2026-12-15) - dev 인스턴스 중계(tools/kiosk-remote/relay.py)에 붙을 1분짜리 1회용 접속권.
+    중계는 같은 비밀키(KIOSK_REMOTE_SECRET)로 서명을 확인하고 remote_host(Tailscale IP)로만 붙는다."""
+    if not KIOSK_REMOTE_URL or not KIOSK_REMOTE_SECRET:
+        raise HTTPException(status_code=503, detail="원격 조작이 설정되지 않았어요(서버 설정 필요).")
+    device = db.query(models.KioskDevice).filter(models.KioskDevice.id == device_id).first()
+    if not device:
+        raise HTTPException(status_code=404, detail="키오스크를 찾을 수 없습니다.")
+    if not device.remote_host:
+        raise HTTPException(status_code=400, detail="이 키오스크에 원격 조작 주소(Tailscale IP)를 먼저 넣어 주세요.")
+    payload = json.dumps({
+        "k": device.id, "h": device.remote_host, "exp": int(time.time()) + 60,
+        "n": secrets.token_hex(12), "u": getattr(_admin, "name", None) or "admin",
+    }, separators=(",", ":")).encode()
+    sig = hmac.new(KIOSK_REMOTE_SECRET.encode(), payload, hashlib.sha256).digest()
+    b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+    print(f"kiosk remote session: kiosk={device.id} host={device.remote_host} by={getattr(_admin, 'id', None)}")
+    return {"url": KIOSK_REMOTE_URL, "ticket": f"{b64(payload)}.{b64(sig)}", "kiosk_name": device.device_name}
+
 
 @app.delete("/api/admin/kiosks/{device_id}")
 async def admin_delete_kiosk(

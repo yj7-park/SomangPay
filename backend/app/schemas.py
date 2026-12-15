@@ -161,6 +161,7 @@ class AdminKioskResponse(BaseModel):
     battery_level: Optional[int] = None
     battery_charging: Optional[bool] = None
     battery_updated_at: Optional[UTCDatetime] = None
+    remote_host: Optional[str] = None
     sales: KioskSalesSummary
 
 class AdminKioskStatus(BaseModel):
@@ -197,6 +198,7 @@ class KioskUpdateRequest(BaseModel):
     default_product_id: Optional[int] = None
     default_quantity: Optional[int] = None
     admin_auth_mode: Optional[str] = None  # "pin" | "account"
+    remote_host: Optional[str] = None  # Tailscale IP, ""이면 지움
 
 class NFCCardUpsert(BaseModel):
     """카드 등록/교체 공용 스키마. 이미 해당 회원의 같은 타입 카드가 있으면 교체된다."""

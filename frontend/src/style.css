@@ -4806,3 +4806,20 @@ html.pwa-inset-fallback .guide-viewer { padding-top: 32px; padding-bottom: 16px;
   .guide-viewer-tip { display: none; }
   .guide-viewer-list { flex: 0 0 34%; }
 }
+
+/* 키오스크 원격 조작(2026-12-15, admin.js openKioskRemote) - 전체 화면 검은 바탕 + 위 제목/닫기, 가운데 화면, 아래 버튼 줄. */
+.kiosk-remote-overlay { position: fixed; inset: 0; z-index: 1400; background: #0b0b10; color: #fff; display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); }
+body.kiosk-remote-open { overflow: hidden; }
+.kiosk-remote-bar { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.9rem; }
+.kiosk-remote-title { font-weight: 700; font-size: 0.95rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kiosk-remote-close { background: rgba(255,255,255,0.12); color: #fff; border: none; border-radius: 10px; padding: 0.45rem 0.9rem; font-weight: 700; }
+.kiosk-remote-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 0.5rem; }
+.kiosk-remote-canvas { max-width: 100%; max-height: 100%; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; border-radius: 6px; }
+.kiosk-remote-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.7); padding: 0.7rem 1rem;
+  border-radius: 12px; font-size: 0.9rem; text-align: center; max-width: 85%; white-space: normal; }
+.kiosk-remote-status.is-error { color: #fca5a5; }
+.kiosk-remote-keys { display: flex; gap: 0.4rem; padding: 0.6rem 0.6rem 0.8rem; overflow-x: auto; }
+.kiosk-remote-keys button { flex: 1 0 auto; background: rgba(255,255,255,0.12); color: #fff; border: none; border-radius: 10px; padding: 0.6rem 0.7rem; font-weight: 600; font-size: 0.85rem; }
+.kiosk-remote-row .btn-primary { padding: 0.4rem 0.9rem; min-height: 0; }
+.kiosk-remote-row .btn-primary:disabled { opacity: 0.45; }

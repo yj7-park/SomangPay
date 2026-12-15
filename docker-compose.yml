@@ -60,6 +60,9 @@ services:
       - CHURCH_ACCOUNT_HOLDER=${CHURCH_ACCOUNT_HOLDER}
       # 문자 속 링크 주소(services/deposit_reminder.py). 운영은 .env에 없어도 기본값, dev는 .env에서 덮어씀.
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://somangpay.duckdns.org}
+      # 키오스크 원격 조작(2026-12-15) - dev 인스턴스 중계(tools/kiosk-remote) 주소와 접속권 서명 키. 비어 있으면 기능 꺼짐.
+      - KIOSK_REMOTE_URL=${KIOSK_REMOTE_URL:-}
+      - KIOSK_REMOTE_SECRET=${KIOSK_REMOTE_SECRET:-}
     volumes:
       - ./backend:/app
     depends_on:

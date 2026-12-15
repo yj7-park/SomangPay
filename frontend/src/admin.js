@@ -4533,6 +4533,14 @@ function renderKioskDetail() {
         </div>
       </div>
       ${k.admin_auth_mode === 'account' && k.admin_auth_effective === 'pin' ? `<p class="sms-settings-note" style="margin: 0.3rem 0 0;">관리자 권한 회원이 없어 지금은 PIN으로 들어가요.</p>` : ''}
+
+      <!-- 원격 조작(2026-12-15) - 태블릿 화면을 실시간으로 보고 터치. Tailscale IP가 있어야 열린다. -->
+      <div class="settings-row kiosk-remote-row">
+        <label class="form-label" style="margin-bottom: 0;">원격 조작</label>
+        <button type="button" class="btn-primary kiosk-remote-open" style="margin-left: auto;" onclick="openKioskRemote(${k.id})" ${k.remote_host ? '' : 'disabled'}>화면 열기</button>
+      </div>
+      <input type="text" class="form-control kiosk-remote-host-input" inputmode="decimal" placeholder="Tailscale IP (예: 100.64.0.1)" value="${escapeHtml(k.remote_host || '')}"
+        style="margin-top: 0.4rem;" onblur="saveKioskRemoteHost(${k.id}, this.value)" onkeyup="if(event.key==='Enter') this.blur();">
     </div>
 
     <div class="glass-container" style="padding: 1.5rem; overflow: visible; margin-bottom: 1.2rem;">
@@ -4657,6 +4665,270 @@ function menuPriceLinesHtml(p) {
   if (p.price_general === p.price_senior) return `<div class="menu-price">${p.price_general.toLocaleString()}원</div>`;
   return `<div class="menu-price">일반 ${p.price_general.toLocaleString()}원</div>
               <div class="menu-price-senior">시니어·어린이 ${p.price_senior.toLocaleString()}원</div>`;
+}
+
+// ================= 키오스크 원격 조작(2026-12-15) =================
+// 운영 백엔드가 1분짜리 접속권을 주면 dev 인스턴스 중계(tools/kiosk-remote/relay.py)에 WebSocket으로 붙는다.
+// 중계는 태블릿에서 scrcpy-server를 띄워 H.264 패킷(12바이트 머리 + 데이터)을 그대로 넘기고, 여기서 WebCodecs로 그린다.
+// 터치/버튼은 JSON으로 보내면 중계가 scrcpy 제어 메시지로 바꾼다.
+async function saveKioskRemoteHost(kioskId, value) {
+  const k = kiosks.find(x => x.id === kioskId);
+  const host = (value || "").trim();
+  if (!k || (k.remote_host || "") === host) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ remote_host: host })
+    });
+    if (res.ok) {
+      k.remote_host = host || null;
+      flashKioskSaveStatus(true);
+      renderKioskDetail();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      flashKioskSaveStatus(false);
+      showAlertModal(err.detail || "원격 조작 주소를 저장하지 못했어요.");
+    }
+  } catch (e) {
+    flashKioskSaveStatus(false);
+  }
+}
+
+let kioskRemote = null;
+
+function kioskRemoteSend(obj) {
+  const r = kioskRemote;
+  if (r && r.ws && r.ws.readyState === WebSocket.OPEN) r.ws.send(JSON.stringify(obj));
+}
+
+function kioskRemoteSetStatus(text, isError) {
+  const el = document.getElementById("kiosk-remote-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("is-error", !!isError);
+  el.style.display = text ? "" : "none";
+}
+
+function closeKioskRemote() {
+  const r = kioskRemote;
+  kioskRemote = null;
+  if (r) {
+    r.closed = true;
+    try { r.ws && r.ws.close(); } catch (e) {}
+    try { r.decoder && r.decoder.state !== "closed" && r.decoder.close(); } catch (e) {}
+  }
+  const ov = document.getElementById("kiosk-remote-overlay");
+  if (ov) ov.remove();
+  document.body.classList.remove("kiosk-remote-open");
+}
+
+function kioskRemoteH264Codec(config) {
+  // config 패킷(Annex B)에서 SPS(NAL 7)를 찾아 avc1.PPCCLL 코덱 문자열을 만든다.
+  for (let i = 0; i + 4 < config.length; i++) {
+    let start = -1;
+    if (config[i] === 0 && config[i + 1] === 0 && config[i + 2] === 1) start = i + 3;
+    else if (config[i] === 0 && config[i + 1] === 0 && config[i + 2] === 0 && config[i + 3] === 1) start = i + 4;
+    if (start >= 0 && start + 3 < config.length && (config[start] & 0x1f) === 7) {
+      const hex = b => b.toString(16).padStart(2, "0");
+      return `avc1.${hex(config[start + 1])}${hex(config[start + 2])}${hex(config[start + 3])}`;
+    }
+  }
+  return "avc1.42e01f";
+}
+
+async function openKioskRemote(kioskId) {
+  const k = kiosks.find(x => x.id === kioskId);
+  if (!k) return;
+  if (typeof VideoDecoder === "undefined") {
+    showAlertModal("이 기기의 브라우저는 원격 화면을 지원하지 않아요. 최신 Chrome이나 관리자 앱에서 열어 주세요.");
+    return;
+  }
+  closeKioskRemote();
+  const ov = document.createElement("div");
+  ov.id = "kiosk-remote-overlay";
+  ov.className = "kiosk-remote-overlay";
+  ov.innerHTML = `
+    <div class="kiosk-remote-bar">
+      <span class="kiosk-remote-title">${escapeHtml(k.device_name || "키오스크")} · 원격 조작</span>
+      <button type="button" class="kiosk-remote-close" onclick="closeKioskRemote()">닫기</button>
+    </div>
+    <div class="kiosk-remote-stage">
+      <canvas id="kiosk-remote-canvas" class="kiosk-remote-canvas"></canvas>
+      <div id="kiosk-remote-status" class="kiosk-remote-status">접속권을 받는 중…</div>
+    </div>
+    <div class="kiosk-remote-keys">
+      <button type="button" onclick="kioskRemoteSend({t:'back'})">뒤로</button>
+      <button type="button" onclick="kioskRemoteSend({t:'key', code:3})">홈</button>
+      <button type="button" onclick="kioskRemoteSend({t:'key', code:187})">최근 앱</button>
+      <button type="button" onclick="kioskRemoteSend({t:'key', code:224})">화면 깨우기</button>
+      <button type="button" onclick="kioskRemoteSend({t:'panel'})">알림창</button>
+      <button type="button" onclick="kioskRemoteTypeText()">글자 입력</button>
+    </div>`;
+  document.body.appendChild(ov);
+  document.body.classList.add("kiosk-remote-open");
+
+  const state = { ws: null, decoder: null, config: null, width: 0, height: 0, closed: false, gotFrame: false };
+  kioskRemote = state;
+  const canvas = document.getElementById("kiosk-remote-canvas");
+  const ctx = canvas.getContext("2d");
+
+  let session;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/remote-session`, { method: "POST" });
+    session = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(session.detail || "접속권을 받지 못했어요.");
+  } catch (e) {
+    kioskRemoteSetStatus(e.message || "접속권을 받지 못했어요.", true);
+    return;
+  }
+  if (state.closed) return;
+
+  const makeDecoder = () => new VideoDecoder({
+    output: frame => {
+      if (state.closed) { frame.close(); return; }
+      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+        canvas.width = frame.displayWidth;
+        canvas.height = frame.displayHeight;
+      }
+      state.width = frame.displayWidth;
+      state.height = frame.displayHeight;
+      ctx.drawImage(frame, 0, 0);
+      frame.close();
+      if (!state.gotFrame) { state.gotFrame = true; kioskRemoteSetStatus(""); }
+    },
+    error: err => {
+      console.warn("remote decoder error", err);
+      state.decoder = null;
+      state.decoderErrored = true;
+      state.needKey = true;
+      state.errorCount = (state.errorCount || 0) + 1;
+      if (state.errorCount > 5) {
+        state.unsupported = true;
+        kioskRemoteSetStatus("화면 영상을 풀지 못했어요. 닫고 다시 열어 주세요.", true);
+        return;
+      }
+      kioskRemoteSend({ t: "reset" });
+    }
+  });
+
+  const ws = new WebSocket(session.url);
+  ws.binaryType = "arraybuffer";
+  state.ws = ws;
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ ticket: session.ticket }));
+    kioskRemoteSetStatus("태블릿에 연결하는 중…");
+  };
+  ws.onmessage = ev => {
+    if (state.closed) return;
+    if (typeof ev.data === "string") {
+      let m = {};
+      try { m = JSON.parse(ev.data); } catch (e) {}
+      if (m.type === "status") kioskRemoteSetStatus(m.text, false);
+      else if (m.type === "error") kioskRemoteSetStatus(m.text, true);
+      else if (m.type === "meta") { state.width = m.width; state.height = m.height; kioskRemoteSetStatus("화면을 받는 중…"); }
+      return;
+    }
+    const buf = ev.data;
+    const dv = new DataView(buf);
+    const hi = dv.getUint32(0);
+    const lo = dv.getUint32(4);
+    const size = dv.getUint32(8);
+    const data = new Uint8Array(buf, 12, size);
+    const isConfig = (hi & 0x80000000) !== 0;
+    const isKey = (hi & 0x40000000) !== 0;
+    if (state.unsupported) return;
+    if (isConfig) {
+      state.config = data.slice();
+      const codec = kioskRemoteH264Codec(state.config);
+      try { state.decoder && state.decoder.state !== "closed" && state.decoder.close(); } catch (e) {}
+      state.decoder = null;
+      // 지원 여부를 먼저 확인한다(H.264 디코더가 없는 브라우저는 configure가 계속 실패해 오류가 쌓였다).
+      VideoDecoder.isConfigSupported({ codec, optimizeForLatency: true }).then(r => {
+        if (state.closed) return;
+        if (!r.supported) {
+          state.unsupported = true;
+          kioskRemoteSetStatus("이 브라우저는 원격 화면 영상(H.264)을 풀 수 없어요. Chrome이나 관리자 앱에서 열어 주세요.", true);
+          try { ws.close(); } catch (e) {}
+          return;
+        }
+        state.decoder = makeDecoder();
+        state.decoder.configure({ codec, optimizeForLatency: true });
+        state.needKey = true;
+        kioskRemoteSend({ t: "reset" });
+      }).catch(() => {});
+      return;
+    }
+    if (!state.decoder || state.decoder.state !== "configured") {
+      if (state.decoder === null && state.config && !state.decoderErrored) return; // 지원 확인 중
+      if (state.config) {
+        state.decoder = makeDecoder();
+        state.decoder.configure({ codec: kioskRemoteH264Codec(state.config), optimizeForLatency: true });
+        state.needKey = true;
+      } else return;
+    }
+    if (state.needKey && !isKey) return;
+    let payload = data;
+    if (isKey && state.config) {
+      payload = new Uint8Array(state.config.length + data.length);
+      payload.set(state.config, 0);
+      payload.set(data, state.config.length);
+    }
+    state.needKey = false;
+    // 디코더가 밀리면(느린 기기) 다음 키 프레임까지 건너뛰어 지연이 쌓이지 않게 한다.
+    if (state.decoder.decodeQueueSize > 8 && !isKey) { state.needKey = true; kioskRemoteSend({ t: "reset" }); return; }
+    const pts = (hi & 0x3fffffff) * 4294967296 + lo;
+    try {
+      state.decoder.decode(new EncodedVideoChunk({ type: isKey ? "key" : "delta", timestamp: pts, data: payload }));
+    } catch (e) {
+      state.needKey = true;
+    }
+  };
+  ws.onclose = () => {
+    if (state.closed) return;
+    const el = document.getElementById("kiosk-remote-status");
+    if (!el || !el.classList.contains("is-error")) kioskRemoteSetStatus("연결이 끊겼어요. 닫고 다시 열어 주세요.", true);
+  };
+
+  // 터치 → 영상 좌표. 영상 크기(w,h)가 태블릿의 지금 화면 크기와 같아야 scrcpy가 받아준다.
+  const toDevice = ev => {
+    const rect = canvas.getBoundingClientRect();
+    const w = state.width || canvas.width, h = state.height || canvas.height;
+    const x = Math.round(Math.min(Math.max((ev.clientX - rect.left) / rect.width, 0), 1) * w);
+    const y = Math.round(Math.min(Math.max((ev.clientY - rect.top) / rect.height, 0), 1) * h);
+    return { x: Math.min(x, w - 1), y: Math.min(y, h - 1), w, h };
+  };
+  const down = new Set();
+  const pid = ev => (ev.pointerType === "mouse" ? -2 : ev.pointerId);
+  canvas.addEventListener("pointerdown", ev => {
+    if (!state.width) return;
+    ev.preventDefault();
+    canvas.setPointerCapture(ev.pointerId);
+    down.add(ev.pointerId);
+    kioskRemoteSend({ t: "touch", a: 0, id: pid(ev), ...toDevice(ev) });
+  });
+  canvas.addEventListener("pointermove", ev => {
+    if (!down.has(ev.pointerId)) return;
+    ev.preventDefault();
+    kioskRemoteSend({ t: "touch", a: 2, id: pid(ev), ...toDevice(ev) });
+  });
+  const up = ev => {
+    if (!down.has(ev.pointerId)) return;
+    down.delete(ev.pointerId);
+    kioskRemoteSend({ t: "touch", a: 1, id: pid(ev), ...toDevice(ev) });
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("wheel", ev => {
+    if (!state.width) return;
+    ev.preventDefault();
+    kioskRemoteSend({ t: "scroll", ...toDevice(ev), dx: -Math.sign(ev.deltaX), dy: -Math.sign(ev.deltaY) });
+  }, { passive: false });
+}
+
+function kioskRemoteTypeText() {
+  const text = window.prompt("태블릿에 입력할 글자(영문·숫자)를 넣어 주세요. 입력칸을 먼저 눌러 두세요.");
+  if (text) kioskRemoteSend({ t: "text", s: text });
 }
 
 // 키오스크 설정 진입 방식 - PIN(공용 관리자 PIN) / QR·NFC(관리자 권한 회원의 QR 코드나 NFC 카드).
