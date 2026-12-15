@@ -1075,6 +1075,7 @@ const kioskRealtime = createRealtimeClient({
   // 있는 한 항상 재연결하지만, 미등록 단말기는 pageshow/visibilitychange의 resume()이 DOMContentLoaded
   // 게이트를 우회해 메뉴를 불러오는 걸 막기 위해 등록 여부도 함께 확인한다.
   onMessage: (data) => {
+    if (data.type === "command") { runKioskRemoteCommand(data.cmd); return; }
     if (data.type !== "refresh") return;
     if ((data.scopes || []).includes("menu")) handleKioskMenuRefresh();
   },
@@ -1088,6 +1089,7 @@ const kioskRealtime = createRealtimeClient({
   onOpen: () => {
     kioskRealtime.send({ type: "visibility", hidden: document.hidden });
     reportKioskBattery(true);
+    reportKioskRemoteState(true);
   },
   // 서버 통신 상태 - 소켓이 열리면 사용 가능, 끊기고 5초 안에 다시 안 붙으면 사용 불가(짧은 재연결엔 깜빡이지 않게).
   onStatusChange: (status) => {
@@ -1822,6 +1824,53 @@ document.addEventListener("visibilitychange", () => {
 setInterval(() => {
   if (!document.hidden) refreshKioskPinButtonUi();
 }, 2000);
+
+// ---------------- 관리자 앱 원격 조작 - 앱바 버튼 원격 실행·상태 보고(2026-12-15) ----------------
+// 관리자 앱 원격 조작 화면 아래의 NFC/QR/새로고침/화면 고정/설정/화면 끄기·켜기 버튼이 서버를 거쳐 WS {type:"command"}로 온다.
+// 상태(NFC·QR 켜짐, 화면 고정, 화면 꺼짐)는 바뀔 때만 WS {type:"state"}로 보고해 관리자 화면 버튼 모양을 맞춘다.
+const KIOSK_REMOTE_COMMANDS = {
+  nfc: () => toggleKioskNfcReader(),
+  qr: () => toggleKioskQrScanner(),
+  reload: () => triggerAppVersionRefresh(),
+  pin: () => toggleKioskScreenPinning(),
+  settings: () => openKioskAdminPinModal(),
+  screen_off: () => turnOffKioskScreen(),
+  screen_on: () => wakeKioskScreen(),
+};
+
+function runKioskRemoteCommand(cmd) {
+  const fn = KIOSK_REMOTE_COMMANDS[cmd];
+  if (!fn) return;
+  appendDebugLog(`[원격 조작] 관리자 앱에서 "${cmd}" 실행`, "INFO");
+  try { fn(); } catch (e) { appendDebugLog(`⚠️ [원격 조작] ${cmd} 실패: ${e}`, "WARN"); }
+  setTimeout(() => reportKioskRemoteState(true), 600);
+  setTimeout(() => reportKioskRemoteState(false), 2000);
+}
+
+function readKioskRemoteState() {
+  const ai = window.AndroidInterface;
+  const pinSupported = !!(ai && typeof ai.isKioskLockdownEnabled === "function" && ai.isKioskLockdownEnabled());
+  let pinned = null;
+  try { if (pinSupported && typeof ai.isScreenPinningActive === "function") pinned = !!ai.isScreenPinningActive(); } catch (e) {}
+  return {
+    nfc: ["USB_CCID", "USB_VENDOR_HID_NFC", "USB_HID_KEYBOARD", "BUILTIN_NFC", "WEB_NFC"].includes(currentReaderMode),
+    qr: !!(isCameraScanning || isQrStartPending()),
+    pin_supported: pinSupported,
+    pinned,
+    screen_off: !!kioskScreenOff,
+  };
+}
+
+let _lastKioskRemoteState = "";
+function reportKioskRemoteState(force) {
+  try {
+    const st = JSON.stringify(readKioskRemoteState());
+    if (!force && st === _lastKioskRemoteState) return;
+    _lastKioskRemoteState = st;
+    kioskRealtime.send({ type: "state", ...JSON.parse(st) });
+  } catch (e) { /* 아직 실시간 연결 준비 전 */ }
+}
+setInterval(() => reportKioskRemoteState(false), 1500);
 
 // ---------------- 화면 끄기 버튼 (설정 버튼 오른쪽) ----------------
 // 기기 관리자 권한 없이는 앱이 화면을 실제로 끌 수 없어서, 화면을 검게 덮고 화면 밝기를 최저로 내린다

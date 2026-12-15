@@ -442,6 +442,10 @@
   `POST /api/admin/kiosks/{id}/remote-session`(1분·1회용 HMAC 접속권, `.env` `KIOSK_REMOTE_URL`/`KIOSK_REMOTE_SECRET` - 비면 503)만 맡는다. 중계 비밀키는
   dev `~/.config/kiosk-remote.env`의 `KIOSK_REMOTE_SECRETS`(운영,dev 두 개). 브라우저는 WebCodecs로 디코딩(H.264 없는 Playwright 크로미움은 안내 문구만),
   조작은 JSON(touch/key/back/text/scroll/reset/panel)만 중계가 scrcpy 제어 메시지로 바꿔 통과. 키오스크당 세션 1개, 최대 30분. dev 인스턴스가 꺼지면 원격 조작만 안 된다.
+  화면(2026-12-15 사용자 요청): 영상 바로 아래 같은 폭으로 안드로이드 내비게이션 바(최근 앱 | 홈 | 뒤로, scrcpy 키 이벤트), 그 아래 키오스크 앱바와 같은 버튼
+  (NFC·QR 배지, 새로고침, 화면 고정 자물쇠, 설정, 화면 끄기 - 꺼져 있으면 "화면 켜기")은 adb가 아니라 `POST /api/admin/kiosks/{id}/command {cmd}` → WS
+  `{type:"command"}` → kiosk.js `runKioskRemoteCommand`(앱바 버튼과 같은 함수). 버튼 모양은 kiosk.js가 1.5초마다 바뀌면 보내는 WS `{type:"state"}`
+  (`kiosk_devices.remote_state` JSON) → `GET /api/admin/kiosks/{id}/remote-state` 1.5초 폴링.
   adb 키는 dev 서버 `~/.android/adbkey`(태블릿에서 "항상 허용"됨). 태블릿 Tailscale: somangpay-kiosk-1 = 100.114.117.46(USIM·문자 발송, 식당 키오스크),
   kiosk-2 = 100.74.251.29(식당 키오스크1).
 - 무거운 `GET /api/admin/kiosks`(단말기당 매출 집계 쿼리 4개)와 분리해서, 온라인 점만

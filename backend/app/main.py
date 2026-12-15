@@ -28,7 +28,7 @@ from app.services.history import get_history_page, get_kiosk_payment_history_pag
 from app.services.push import send_push_to_user, send_push_to_admins
 from app.services import sms_outbox, account_activation, deposit_reminder
 from app.services import member_age, admin_auth, card_lookup, sms_sender_watch, kiosk_watch, family, dynamic_qr
-from app.ws_manager import manager, notify_admins, notify_admins_alert, notify_user, notify_kiosk, notify_all_kiosks, start_ws_bus
+from app.ws_manager import manager, notify_admins, notify_admins_alert, notify_user, notify_kiosk, notify_kiosk_command, notify_all_kiosks, start_ws_bus
 
 app = FastAPI(
     title="SomangPay API Server",
@@ -2520,6 +2520,9 @@ async def ws_kiosk(websocket: WebSocket, device_uuid: str = Query(...), db: Sess
             return
         if not isinstance(data, dict):
             return
+        if data.get("type") == "state":
+            _save_kiosk_remote_state(db, device_uuid, data)
+            return
         if data.get("type") == "battery":
             changed, alert = _save_kiosk_battery(db, device_uuid, data.get("level"), data.get("charging"))
             if changed:
@@ -2623,6 +2626,18 @@ def _save_kiosk_battery(db: Session, device_uuid: str, level, charging):
     except Exception:
         db.rollback()
         return False, None
+
+def _save_kiosk_remote_state(db: Session, device_uuid: str, data: dict):
+    """원격 조작 화면 버튼 모양용 키오스크 상태(2026-12-15) - 정해진 불리언 필드만 저장."""
+    state = {k: (None if data.get(k) is None else bool(data.get(k)))
+             for k in ("nfc", "qr", "pin_supported", "pinned", "screen_off")}
+    try:
+        db.query(models.KioskDevice).filter(models.KioskDevice.device_uuid == device_uuid).update(
+            {"remote_state": json.dumps(state), "remote_state_at": datetime.datetime.utcnow()})
+        db.commit()
+    except Exception:
+        db.rollback()
+
 
 def _expire_kiosk_last_seen(db: Session, device_uuid: str):
     """키오스크 화면이 백그라운드로 갔을 때 호출 - last_seen_at을 온라인 TTL 밖으로 밀어
@@ -3001,6 +3016,43 @@ def admin_kiosk_remote_session(
     b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
     print(f"kiosk remote session: kiosk={device.id} host={device.remote_host} by={getattr(_admin, 'id', None)}")
     return {"url": KIOSK_REMOTE_URL, "ticket": f"{b64(payload)}.{b64(sig)}", "kiosk_name": device.device_name}
+
+
+KIOSK_REMOTE_COMMANDS = {"nfc", "qr", "reload", "pin", "settings", "screen_off", "screen_on"}
+
+
+@app.post("/api/admin/kiosks/{device_id}/command")
+async def admin_kiosk_command(
+    device_id: int,
+    body: dict = Body(...),
+    db: Session = Depends(get_db),
+    _admin: models.User = Depends(require_admin_auth),
+):
+    """원격 조작 화면 아래 키오스크 버튼(2026-12-15) - 앱바 버튼과 같은 동작을 그 키오스크에서 실행."""
+    cmd = str(body.get("cmd", ""))
+    if cmd not in KIOSK_REMOTE_COMMANDS:
+        raise HTTPException(status_code=400, detail="알 수 없는 명령이에요.")
+    device = db.query(models.KioskDevice).filter(models.KioskDevice.id == device_id).first()
+    if not device:
+        raise HTTPException(status_code=404, detail="키오스크를 찾을 수 없습니다.")
+    await notify_kiosk_command(device.device_uuid, cmd)
+    return {"success": True}
+
+
+@app.get("/api/admin/kiosks/{device_id}/remote-state")
+def admin_kiosk_remote_state(
+    device_id: int,
+    db: Session = Depends(get_db),
+    _admin: models.User = Depends(require_admin_auth),
+):
+    device = db.query(models.KioskDevice).filter(models.KioskDevice.id == device_id).first()
+    if not device:
+        raise HTTPException(status_code=404, detail="키오스크를 찾을 수 없습니다.")
+    try:
+        state = json.loads(device.remote_state) if device.remote_state else None
+    except ValueError:
+        state = None
+    return {"state": state, "is_online": _kiosk_is_online(device)}
 
 
 @app.delete("/api/admin/kiosks/{device_id}")

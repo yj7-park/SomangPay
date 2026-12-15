@@ -234,6 +234,11 @@ async def notify_kiosk(device_uuid: str, scopes: list):
     await _publish("kiosk", {"type": "refresh", "scopes": scopes}, key=device_uuid)
 
 
+async def notify_kiosk_command(device_uuid: str, cmd: str):
+    """관리자 앱 원격 조작 - 키오스크 앱바 버튼(NFC/QR/새로고침/화면 고정/설정/화면 끄기·켜기)을 그 키오스크에서 실행시킨다."""
+    await _publish("kiosk", {"type": "command", "cmd": cmd}, key=device_uuid)
+
+
 async def notify_all_kiosks(scopes: list):
     """연결된 모든 키오스크에게 갱신 신호를 보낸다 - 상품 카탈로그처럼 모든 단말에
     공통 영향을 주는 변경용."""

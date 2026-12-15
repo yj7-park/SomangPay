@@ -4715,6 +4715,8 @@ function closeKioskRemote() {
   kioskRemote = null;
   if (r) {
     r.closed = true;
+    clearInterval(r.stateTimer);
+    if (r.onResize) window.removeEventListener("resize", r.onResize);
     try { r.ws && r.ws.close(); } catch (e) {}
     try { r.decoder && r.decoder.state !== "closed" && r.decoder.close(); } catch (e) {}
   }
@@ -4751,27 +4753,36 @@ async function openKioskRemote(kioskId) {
   ov.innerHTML = `
     <div class="kiosk-remote-bar">
       <span class="kiosk-remote-title">${escapeHtml(k.device_name || "키오스크")} · 원격 조작</span>
+      <button type="button" class="kiosk-remote-small" onclick="kioskRemoteSend({t:'panel'})">알림창</button>
+      <button type="button" class="kiosk-remote-small" onclick="kioskRemoteTypeText()">글자 입력</button>
       <button type="button" class="kiosk-remote-close" onclick="closeKioskRemote()">닫기</button>
     </div>
-    <div class="kiosk-remote-stage">
-      <canvas id="kiosk-remote-canvas" class="kiosk-remote-canvas"></canvas>
+    <div class="kiosk-remote-stage" id="kiosk-remote-stage">
+      <div class="kiosk-remote-device" id="kiosk-remote-device">
+        <canvas id="kiosk-remote-canvas" class="kiosk-remote-canvas"></canvas>
+        <div class="kiosk-remote-nav">
+          <button type="button" title="최근 앱" onclick="kioskRemoteSend({t:'key', code:187})">${KR_ICONS.recents}</button>
+          <button type="button" title="홈" onclick="kioskRemoteSend({t:'key', code:3})">${KR_ICONS.home}</button>
+          <button type="button" title="뒤로" onclick="kioskRemoteSend({t:'back'})">${KR_ICONS.back}</button>
+        </div>
+      </div>
+      <div class="kiosk-remote-actions" id="kiosk-remote-actions"></div>
       <div id="kiosk-remote-status" class="kiosk-remote-status">접속권을 받는 중…</div>
     </div>
-    <div class="kiosk-remote-keys">
-      <button type="button" onclick="kioskRemoteSend({t:'back'})">뒤로</button>
-      <button type="button" onclick="kioskRemoteSend({t:'key', code:3})">홈</button>
-      <button type="button" onclick="kioskRemoteSend({t:'key', code:187})">최근 앱</button>
-      <button type="button" onclick="kioskRemoteSend({t:'key', code:224})">화면 깨우기</button>
-      <button type="button" onclick="kioskRemoteSend({t:'panel'})">알림창</button>
-      <button type="button" onclick="kioskRemoteTypeText()">글자 입력</button>
     </div>`;
   document.body.appendChild(ov);
   document.body.classList.add("kiosk-remote-open");
 
-  const state = { ws: null, decoder: null, config: null, width: 0, height: 0, closed: false, gotFrame: false };
+  const state = { ws: null, decoder: null, config: null, width: 0, height: 0, closed: false, gotFrame: false, kioskId };
   kioskRemote = state;
   const canvas = document.getElementById("kiosk-remote-canvas");
   const ctx = canvas.getContext("2d");
+  state.onResize = () => fitKioskRemote();
+  window.addEventListener("resize", state.onResize);
+  fitKioskRemote();
+  renderKioskRemoteActions(null);
+  loadKioskRemoteState();
+  state.stateTimer = setInterval(loadKioskRemoteState, 1500);
 
   let session;
   try {
@@ -4790,6 +4801,9 @@ async function openKioskRemote(kioskId) {
       if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
         canvas.width = frame.displayWidth;
         canvas.height = frame.displayHeight;
+        state.width = frame.displayWidth;
+        state.height = frame.displayHeight;
+        fitKioskRemote();
       }
       state.width = frame.displayWidth;
       state.height = frame.displayHeight;
@@ -4826,7 +4840,7 @@ async function openKioskRemote(kioskId) {
       try { m = JSON.parse(ev.data); } catch (e) {}
       if (m.type === "status") kioskRemoteSetStatus(m.text, false);
       else if (m.type === "error") kioskRemoteSetStatus(m.text, true);
-      else if (m.type === "meta") { state.width = m.width; state.height = m.height; kioskRemoteSetStatus("화면을 받는 중…"); }
+      else if (m.type === "meta") { state.width = m.width; state.height = m.height; fitKioskRemote(); kioskRemoteSetStatus("화면을 받는 중…"); }
       return;
     }
     const buf = ev.data;
@@ -4924,6 +4938,90 @@ async function openKioskRemote(kioskId) {
     ev.preventDefault();
     kioskRemoteSend({ t: "scroll", ...toDevice(ev), dx: -Math.sign(ev.deltaX), dy: -Math.sign(ev.deltaY) });
   }, { passive: false });
+}
+
+const KR_SVG = (body, sw = 1.8) => `<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+// 키오스크 앱바와 같은 아이콘(kiosk.js KIOSK_ICON_SVGS) + 안드로이드 내비게이션 바 아이콘.
+const KR_ICONS = {
+  recents: KR_SVG('<path d="M7 6v12M12 6v12M17 6v12"/>', 2),
+  home: KR_SVG('<rect x="6" y="6" width="12" height="12" rx="4"/>', 2),
+  back: KR_SVG('<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>', 2.2),
+  refresh: KR_SVG('<path d="M3 12a9 9 0 0 1 15.3-6.3L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.3 6.3L3 16"/><path d="M3 21v-5h5"/>'),
+  lock: KR_SVG('<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'),
+  unlock: KR_SVG('<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.75-1.5"/>'),
+  settings: KR_SVG('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>'),
+  power: KR_SVG('<path d="M12 3v8"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/>'),
+};
+
+// 영상 + 내비게이션 바를 화면에 맞춘다(비율 유지, 내비게이션 바는 영상 폭 그대로 바로 아래).
+function fitKioskRemote() {
+  const r = kioskRemote;
+  const stage = document.getElementById("kiosk-remote-stage");
+  const canvas = document.getElementById("kiosk-remote-canvas");
+  const device = document.getElementById("kiosk-remote-device");
+  if (!r || !stage || !canvas || !device) return;
+  const w = r.width || 1280, h = r.height || 800;
+  const navH = 44;
+  const actions = document.getElementById("kiosk-remote-actions");
+  const actH = actions ? actions.offsetHeight : 0;
+  const availW = stage.clientWidth - 8, availH = stage.clientHeight - navH - actH - 12;
+  const scale = Math.max(0.05, Math.min(availW / w, availH / h));
+  canvas.style.width = `${Math.floor(w * scale)}px`;
+  canvas.style.height = `${Math.floor(h * scale)}px`;
+  device.style.width = `${Math.floor(w * scale)}px`;
+}
+
+async function loadKioskRemoteState() {
+  const r = kioskRemote;
+  if (!r || r.closed) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/kiosks/${r.kioskId}/remote-state`);
+    if (!res.ok || r.closed || kioskRemote !== r) return;
+    const data = await res.json();
+    const key = JSON.stringify(data);
+    if (key === r.lastStateKey) return;
+    r.lastStateKey = key;
+    renderKioskRemoteActions(data.state, data.is_online);
+  } catch (e) { /* 다음 주기에 다시 */ }
+}
+
+function renderKioskRemoteActions(st, online) {
+  const el = document.getElementById("kiosk-remote-actions");
+  if (!el) return;
+  st = st || {};
+  const pill = (cmd, label, on) => `<button type="button" class="kr-pill ${on ? "is-on" : ""}" onclick="kioskRemoteCommand('${cmd}')">${label}</button>`;
+  const ib = (cmd, ic, title) => `<button type="button" class="kr-icon" title="${title}" onclick="kioskRemoteCommand('${cmd}')">${KR_ICONS[ic]}</button>`;
+  el.innerHTML = `
+    ${pill("nfc", "NFC", st.nfc)}
+    ${pill("qr", "QR", st.qr)}
+    ${ib("reload", "refresh", "새로고침")}
+    ${st.pin_supported === false ? "" : ib("pin", st.pinned ? "lock" : "unlock", st.pinned ? "화면 고정 중 (눌러서 해제)" : "화면 고정 꺼짐 (눌러서 고정)")}
+    ${ib("settings", "settings", "단말기 관리자 설정")}
+    ${st.screen_off
+      ? `<button type="button" class="kr-pill kr-wake" onclick="kioskRemoteCommand('screen_on')">${KR_ICONS.power}<span>화면 켜기</span></button>`
+      : ib("screen_off", "power", "화면 끄기")}
+    ${online === false ? `<span class="kr-offline">키오스크 화면 앱이 서버와 연결돼 있지 않아요</span>` : ""}`;
+  fitKioskRemote();
+}
+
+async function kioskRemoteCommand(cmd) {
+  const r = kioskRemote;
+  if (!r) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/kiosks/${r.kioskId}/command`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cmd })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.detail || "명령을 보내지 못했어요.");
+      return;
+    }
+    setTimeout(loadKioskRemoteState, 800);
+  } catch (e) {
+    showToast("명령을 보내지 못했어요.");
+  }
 }
 
 function kioskRemoteTypeText() {

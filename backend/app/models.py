@@ -211,6 +211,9 @@ class KioskDevice(Base):
     battery_alert_level = Column(Integer, nullable=True)
     # 원격 조작(2026-12-15) - 이 태블릿의 Tailscale IP(100.64.0.0/10). dev 인스턴스의 중계(tools/kiosk-remote)가 adb로 붙는다.
     remote_host = Column(String(64), nullable=True)
+    # 원격 조작 화면 아래 버튼 모양용 - 키오스크가 WS {"type":"state"}로 보고한 NFC/QR/화면 고정/화면 꺼짐(JSON).
+    remote_state = Column(Text, nullable=True)
+    remote_state_at = Column(DateTime, nullable=True)
 
     merchant = relationship("Merchant", back_populates="kiosk_devices")
 

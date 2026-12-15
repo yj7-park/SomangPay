@@ -332,6 +332,10 @@ def _migrate_and_seed():
         _run_migration_step(db, """
             ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS remote_host VARCHAR(64);
         """, "kiosk_devices remote_host column")
+        _run_migration_step(db, """
+            ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS remote_state TEXT;
+            ALTER TABLE kiosk_devices ADD COLUMN IF NOT EXISTS remote_state_at TIMESTAMP;
+        """, "kiosk_devices remote_state columns")
         # 메뉴 순서·설명·최대 주문 수량(2026-12-13). 순서가 없던 기존 메뉴는 id 순으로 채운다.
         _run_migration_step(db, """
             ALTER TABLE products ADD COLUMN IF NOT EXISTS sort_order INTEGER;
