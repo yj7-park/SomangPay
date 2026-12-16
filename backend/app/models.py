@@ -214,8 +214,35 @@ class KioskDevice(Base):
     # 원격 조작 화면 아래 버튼 모양용 - 키오스크가 WS {"type":"state"}로 보고한 NFC/QR/화면 고정/화면 꺼짐(JSON).
     remote_state = Column(Text, nullable=True)
     remote_state_at = Column(DateTime, nullable=True)
+    # 월페이퍼(2026-12-15) + 야간 자동 화면 끄기 스케줄(KST HH:MM)
+    screensaver_enabled = Column(Boolean, default=False, nullable=False)
+    screensaver_idle_sec = Column(Integer, default=180, nullable=False)
+    screensaver_slide_sec = Column(Integer, default=10, nullable=False)
+    screensaver_item_ids = Column(Text, nullable=True)  # NULL이면 활성 항목 전체, JSON 배열이면 선택 항목만
+    night_off_enabled = Column(Boolean, default=False, nullable=False)
+    night_off_start = Column(String(5), default="22:00", nullable=False)
+    night_off_end = Column(String(5), default="07:00", nullable=False)
 
     merchant = relationship("Merchant", back_populates="kiosk_devices")
+
+
+class ScreensaverItem(Base):
+    __tablename__ = "screensaver_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(120), nullable=False)
+    media_type = Column(String(16), nullable=False)  # "image" | "video"
+    file_name = Column(String(200), unique=True, nullable=False)
+    thumb_name = Column(String(200), nullable=True)
+    mime_type = Column(String(80), nullable=False)
+    file_size = Column(Integer, nullable=False)
+    duration_sec = Column(Integer, nullable=True)
+    sort_order = Column(Integer, nullable=True, index=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    starts_at = Column(String(10), nullable=True)  # YYYY-MM-DD (KST)
+    ends_at = Column(String(10), nullable=True)    # YYYY-MM-DD (KST)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
 class PaymentTransaction(Base):
     __tablename__ = "payment_transactions"

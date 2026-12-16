@@ -2,7 +2,7 @@
 // 네트워크 우선(Network-First) 전략: 항상 최신 콘텐츠를 먼저 시도하고,
 // 오프라인 등으로 네트워크 요청이 실패할 때만 캐시로 대체 응답한다.
 // (캐시 우선 전략은 배포 후 새 코드가 기기에 반영되지 않는 문제를 일으킬 수 있어 사용하지 않음)
-const CACHE_NAME = "somangpay-pwa-v11";
+const CACHE_NAME = "somangpay-pwa-v13";
 const PRECACHE_URLS = [
   "/kiosk",
   "/user",
@@ -50,8 +50,9 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") {
     return;
   }
-  // 가이드 영상(장별 재생기)은 mp4/mp3 Range(206) 요청이라 캐시에 넣지 않고 서비스워커를 거치지 않는다
-  if (new URL(event.request.url).pathname.startsWith("/guide-video/")) {
+  // 가이드 영상(장별 재생기)과 월페이퍼 미디어는 mp4/webm/이미지 대용량·Range(206) 요청이라 캐시에 넣지 않고 서비스워커를 거치지 않는다
+  const reqPath = new URL(event.request.url).pathname;
+  if (reqPath.startsWith("/guide-video/") || reqPath.startsWith("/api/screensaver/media/")) {
     return;
   }
 

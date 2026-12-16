@@ -10,7 +10,7 @@ import secrets
 import time
 import uuid
 from typing import List, Optional
-from fastapi import FastAPI, Depends, HTTPException, status, Body, Header, Request, WebSocket, WebSocketDisconnect, Query, Response
+from fastapi import FastAPI, Depends, HTTPException, status, Body, Header, Request, WebSocket, WebSocketDisconnect, Query, Response, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -27,7 +27,7 @@ from app.services.deposit_matcher import match_new_deposit, park_inactive_deposi
 from app.services.history import get_history_page, get_kiosk_payment_history_page
 from app.services.push import send_push_to_user, send_push_to_admins
 from app.services import sms_outbox, account_activation, deposit_reminder
-from app.services import member_age, admin_auth, card_lookup, sms_sender_watch, kiosk_watch, family, dynamic_qr
+from app.services import member_age, admin_auth, card_lookup, sms_sender_watch, kiosk_watch, family, dynamic_qr, screensaver
 from app.ws_manager import manager, notify_admins, notify_admins_alert, notify_user, notify_kiosk, notify_kiosk_command, notify_all_kiosks, start_ws_bus
 
 app = FastAPI(
@@ -2756,7 +2756,14 @@ def get_kiosk_device(device_uuid: str, db: Session = Depends(get_db)):
             "default_product_id": None,
             "default_quantity": 1,
             "allow_camera_reader_concurrent": False,
-            "is_active": False
+            "is_active": False,
+            "screensaver_enabled": False,
+            "screensaver_idle_sec": 180,
+            "screensaver_slide_sec": 10,
+            "screensaver_item_ids": None,
+            "night_off_enabled": False,
+            "night_off_start": "22:00",
+            "night_off_end": "07:00",
         }
 
     assigned_list = json.loads(device.assigned_products) if device.assigned_products else []
@@ -2768,6 +2775,13 @@ def get_kiosk_device(device_uuid: str, db: Session = Depends(get_db)):
         "default_quantity": device.default_quantity,
         "allow_camera_reader_concurrent": device.allow_camera_reader_concurrent,
         "is_active": device.is_active,
+        "screensaver_enabled": bool(device.screensaver_enabled),
+        "screensaver_idle_sec": device.screensaver_idle_sec,
+        "screensaver_slide_sec": device.screensaver_slide_sec,
+        "screensaver_item_ids": screensaver.parse_item_ids(device.screensaver_item_ids),
+        "night_off_enabled": bool(device.night_off_enabled),
+        "night_off_start": device.night_off_start or "22:00",
+        "night_off_end": device.night_off_end or "07:00",
         "updated_at": device.updated_at
     }
 
@@ -2887,6 +2901,13 @@ def admin_list_kiosks(db: Session = Depends(get_db), _admin: models.User = Depen
             battery_charging=device.battery_charging,
             battery_updated_at=device.battery_updated_at,
             remote_host=device.remote_host,
+            screensaver_enabled=bool(device.screensaver_enabled),
+            screensaver_idle_sec=device.screensaver_idle_sec,
+            screensaver_slide_sec=device.screensaver_slide_sec,
+            screensaver_item_ids=screensaver.parse_item_ids(device.screensaver_item_ids),
+            night_off_enabled=bool(device.night_off_enabled),
+            night_off_start=device.night_off_start or "22:00",
+            night_off_end=device.night_off_end or "07:00",
             sales=schemas.KioskSalesSummary(
                 today=_kiosk_sales_for(db, device.id, period_starts["today"]),
                 this_week=_kiosk_sales_for(db, device.id, period_starts["this_week"]),
@@ -2983,10 +3004,44 @@ async def admin_update_kiosk(
                 raise HTTPException(status_code=400, detail="원격 조작 주소는 Tailscale IP(100.x.x.x)만 넣을 수 있어요.")
         device.remote_host = host or None
 
+    screensaver_changed = False
+    if req.screensaver_enabled is not None:
+        device.screensaver_enabled = bool(req.screensaver_enabled)
+        screensaver_changed = True
+    if req.screensaver_idle_sec is not None:
+        if req.screensaver_idle_sec < 15 or req.screensaver_idle_sec > 3600:
+            raise HTTPException(status_code=400, detail="대기 시간은 15초~3600초 사이여야 합니다.")
+        device.screensaver_idle_sec = req.screensaver_idle_sec
+        screensaver_changed = True
+    if req.screensaver_slide_sec is not None:
+        if req.screensaver_slide_sec < 3 or req.screensaver_slide_sec > 120:
+            raise HTTPException(status_code=400, detail="슬라이드 전환 간격은 3초~120초 사이여야 합니다.")
+        device.screensaver_slide_sec = req.screensaver_slide_sec
+        screensaver_changed = True
+    if "screensaver_item_ids" in req.model_fields_set:
+        if req.screensaver_item_ids is None:
+            device.screensaver_item_ids = None
+        else:
+            seen_ids = []
+            for raw_id in req.screensaver_item_ids:
+                if raw_id not in seen_ids:
+                    seen_ids.append(int(raw_id))
+            device.screensaver_item_ids = json.dumps(seen_ids)
+        screensaver_changed = True
+    if req.night_off_enabled is not None:
+        device.night_off_enabled = bool(req.night_off_enabled)
+        screensaver_changed = True
+    if req.night_off_start is not None:
+        device.night_off_start = screensaver.validate_hhmm(req.night_off_start, "야간 화면 끄기 시작 시각")
+        screensaver_changed = True
+    if req.night_off_end is not None:
+        device.night_off_end = screensaver.validate_hhmm(req.night_off_end, "야간 화면 끄기 종료 시각")
+        screensaver_changed = True
+
     db.commit()
     db.refresh(device)
     await notify_admins(["stats"])
-    await notify_kiosk(device.device_uuid, ["menu"])
+    await notify_kiosk(device.device_uuid, ["menu", "screensaver"] if screensaver_changed else ["menu"])
     return {"success": True, "message": "키오스크 설정을 저장했습니다."}
 
 KIOSK_REMOTE_URL = os.getenv("KIOSK_REMOTE_URL", "").strip()
@@ -3018,7 +3073,7 @@ def admin_kiosk_remote_session(
     return {"url": KIOSK_REMOTE_URL, "ticket": f"{b64(payload)}.{b64(sig)}", "kiosk_name": device.device_name}
 
 
-KIOSK_REMOTE_COMMANDS = {"nfc", "qr", "reload", "pin", "settings", "screen_off", "screen_on"}
+KIOSK_REMOTE_COMMANDS = {"nfc", "qr", "reload", "pin", "settings", "screen_off", "screen_on", "screensaver_on", "screensaver_off"}
 
 
 @app.post("/api/admin/kiosks/{device_id}/command")
@@ -3073,3 +3128,212 @@ async def admin_delete_kiosk(
     await notify_admins(["stats"])
     await notify_kiosk(device_uuid_to_notify, ["menu"])
     return {"success": True, "message": "키오스크를 삭제했습니다."}
+
+
+# ============ 월페이퍼 (사진/영상 슬라이드쇼 & 야간 절전) ============
+
+@app.get("/api/kiosk/screensaver", response_model=schemas.KioskScreensaverConfigResponse)
+def get_kiosk_screensaver_config(device_uuid: Optional[str] = None, db: Session = Depends(get_db)):
+    """키오스크가 대기 후 재생할 월페이퍼 설정과 오늘(KST) 기준 유효한 콘텐츠 목록을 반환한다."""
+    device = None
+    if device_uuid:
+        device = db.query(models.KioskDevice).filter(models.KioskDevice.device_uuid == device_uuid).first()
+    items = screensaver.list_active_kiosk_items(db, device)
+    return schemas.KioskScreensaverConfigResponse(
+        enabled=bool(device.screensaver_enabled) if device else False,
+        idle_sec=device.screensaver_idle_sec if device else 180,
+        slide_sec=device.screensaver_slide_sec if device else 10,
+        night_off_enabled=bool(device.night_off_enabled) if device else False,
+        night_off_start=(device.night_off_start or "22:00") if device else "22:00",
+        night_off_end=(device.night_off_end or "07:00") if device else "07:00",
+        items=[schemas.ScreensaverItemResponse(**screensaver.serialize_item(it)) for it in items],
+    )
+
+
+@app.get("/api/screensaver/media/{filename}")
+def stream_screensaver_media(filename: str, request: Request, db: Session = Depends(get_db)):
+    """월페이퍼 사진/영상/썸네일 파일 스트리밍 (RFC 7233 HTTP 206 Range 지원)."""
+    path = screensaver.safe_media_path(filename)
+    item = (
+        db.query(models.ScreensaverItem)
+        .filter((models.ScreensaverItem.file_name == filename) | (models.ScreensaverItem.thumb_name == filename))
+        .first()
+    )
+    if item and item.thumb_name == filename:
+        media_type = screensaver._guess_mime_from_path(path)
+    elif item:
+        media_type = item.mime_type
+    else:
+        media_type = screensaver._guess_mime_from_path(path)
+    return screensaver.build_media_response(path, media_type, request.headers.get("range"))
+
+
+@app.get("/api/admin/screensaver/items", response_model=List[schemas.ScreensaverItemResponse])
+def admin_list_screensaver_items(db: Session = Depends(get_db), _admin: models.User = Depends(require_admin_auth)):
+    """관리자 공용 월페이퍼 콘텐츠 목록 (정렬 순서대로)."""
+    items = (
+        db.query(models.ScreensaverItem)
+        .order_by(models.ScreensaverItem.sort_order.is_(None), models.ScreensaverItem.sort_order, models.ScreensaverItem.id)
+        .all()
+    )
+    return [schemas.ScreensaverItemResponse(**screensaver.serialize_item(it)) for it in items]
+
+
+@app.post("/api/admin/screensaver/items", response_model=schemas.ScreensaverItemResponse)
+async def admin_upload_screensaver_item(
+    file: UploadFile = File(...),
+    thumb: Optional[UploadFile] = File(None),
+    title: Optional[str] = Form(None),
+    duration_sec: Optional[int] = Form(None),
+    starts_at: Optional[str] = Form(None),
+    ends_at: Optional[str] = Form(None),
+    is_active: bool = Form(True),
+    db: Session = Depends(get_db),
+    _admin: models.User = Depends(require_admin_auth),
+):
+    """월페이퍼 사진/영상 업로드 (파일은 backend/data/screensaver/에 스트리밍 저장)."""
+    media_type, mime_type, ext, max_bytes = screensaver.detect_media_upload(file)
+    clean_starts = screensaver.validate_date_str(starts_at)
+    clean_ends = screensaver.validate_date_str(ends_at)
+    screensaver.validate_date_range(clean_starts, clean_ends)
+
+    if duration_sec is not None and (duration_sec < 3 or duration_sec > 600):
+        raise HTTPException(status_code=400, detail="표시 시간은 3초~600초 사이여야 합니다.")
+
+    raw_stem = os.path.splitext(os.path.basename(file.filename or ""))[0].strip()
+    clean_title = ((title or "").strip() or raw_stem or "월페이퍼")[:120]
+
+    file_name = screensaver.new_unique_filename(ext)
+    file_dest = screensaver.ensure_storage_dir() / file_name
+    too_large_msg = (
+        "이미지 파일은 20MB 이하만 올릴 수 있습니다."
+        if media_type == "image"
+        else "영상 파일은 100MB 이하만 올릴 수 있습니다."
+    )
+    file_size = await screensaver.save_upload_to_disk(file, file_dest, max_bytes, too_large_msg)
+
+    thumb_name = None
+    if thumb is not None and (thumb.filename or "").strip():
+        try:
+            thumb_ext = screensaver.detect_thumb_ext(thumb)
+            thumb_name = screensaver.new_unique_filename(thumb_ext, prefix="thumb_")
+            thumb_dest = screensaver.ensure_storage_dir() / thumb_name
+            await screensaver.save_upload_to_disk(
+                thumb, thumb_dest, screensaver.MAX_THUMB_BYTES, "썸네일은 2MB 이하만 가능합니다."
+            )
+        except Exception:
+            screensaver.delete_item_files(file_name, thumb_name)
+            raise
+
+    try:
+        last = db.query(func.max(models.ScreensaverItem.sort_order)).scalar() or 0
+        item = models.ScreensaverItem(
+            title=clean_title,
+            media_type=media_type,
+            file_name=file_name,
+            thumb_name=thumb_name,
+            mime_type=mime_type,
+            file_size=file_size,
+            duration_sec=duration_sec,
+            sort_order=last + 1,
+            is_active=bool(is_active),
+            starts_at=clean_starts,
+            ends_at=clean_ends,
+        )
+        db.add(item)
+        db.commit()
+        db.refresh(item)
+    except Exception:
+        db.rollback()
+        screensaver.delete_item_files(file_name, thumb_name)
+        raise
+
+    await notify_admins(["screensaver"])
+    await notify_all_kiosks(["screensaver"])
+    return schemas.ScreensaverItemResponse(**screensaver.serialize_item(item))
+
+
+@app.put("/api/admin/screensaver/items/order")
+async def admin_reorder_screensaver_items(
+    req: schemas.ScreensaverOrderRequest,
+    db: Session = Depends(get_db),
+    _admin: models.User = Depends(require_admin_auth),
+):
+    """드래그 순서대로 sort_order를 1부터 다시 매긴다 (/{item_id}보다 먼저 등록)."""
+    order = {iid: idx + 1 for idx, iid in enumerate(req.item_ids)}
+    rest = len(order) + 1
+    rows = (
+        db.query(models.ScreensaverItem)
+        .order_by(models.ScreensaverItem.sort_order.is_(None), models.ScreensaverItem.sort_order, models.ScreensaverItem.id)
+        .all()
+    )
+    for row in rows:
+        if row.id in order:
+            row.sort_order = order[row.id]
+        else:
+            row.sort_order = rest
+            rest += 1
+    db.commit()
+    await notify_admins(["screensaver"])
+    await notify_all_kiosks(["screensaver"])
+    return {"success": True}
+
+
+@app.put("/api/admin/screensaver/items/{item_id}", response_model=schemas.ScreensaverItemResponse)
+async def admin_update_screensaver_item(
+    item_id: int,
+    req: schemas.ScreensaverItemUpdate,
+    db: Session = Depends(get_db),
+    _admin: models.User = Depends(require_admin_auth),
+):
+    item = db.query(models.ScreensaverItem).filter(models.ScreensaverItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="월페이퍼 항목을 찾을 수 없습니다.")
+
+    if req.title is not None:
+        cleaned = req.title.strip()
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="제목을 입력하세요.")
+        item.title = cleaned[:120]
+    if "duration_sec" in req.model_fields_set:
+        if req.duration_sec is None:
+            item.duration_sec = None
+        else:
+            if req.duration_sec < 3 or req.duration_sec > 600:
+                raise HTTPException(status_code=400, detail="표시 시간은 3초~600초 사이여야 합니다.")
+            item.duration_sec = req.duration_sec
+    if req.is_active is not None:
+        item.is_active = bool(req.is_active)
+    if "starts_at" in req.model_fields_set:
+        item.starts_at = screensaver.validate_date_str(req.starts_at)
+    if "ends_at" in req.model_fields_set:
+        item.ends_at = screensaver.validate_date_str(req.ends_at)
+    screensaver.validate_date_range(item.starts_at, item.ends_at)
+
+    db.commit()
+    db.refresh(item)
+    await notify_admins(["screensaver"])
+    await notify_all_kiosks(["screensaver"])
+    return schemas.ScreensaverItemResponse(**screensaver.serialize_item(item))
+
+
+@app.delete("/api/admin/screensaver/items/{item_id}")
+async def admin_delete_screensaver_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    _admin: models.User = Depends(require_admin_auth),
+):
+    item = db.query(models.ScreensaverItem).filter(models.ScreensaverItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="월페이퍼 항목을 찾을 수 없습니다.")
+
+    file_name = item.file_name
+    thumb_name = item.thumb_name
+    db.delete(item)
+    screensaver.scrub_deleted_item_from_kiosks(db, item_id)
+    db.commit()
+    screensaver.delete_item_files(file_name, thumb_name)
+
+    await notify_admins(["screensaver", "stats"])
+    await notify_all_kiosks(["screensaver"])
+    return {"success": True, "message": "월페이퍼 콘텐츠를 삭제했습니다."}

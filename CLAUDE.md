@@ -448,6 +448,16 @@
   (`kiosk_devices.remote_state` JSON) → `GET /api/admin/kiosks/{id}/remote-state` 1.5초 폴링.
   adb 키는 dev 서버 `~/.android/adbkey`(태블릿에서 "항상 허용"됨). 태블릿 Tailscale: somangpay-kiosk-1 = 100.114.117.46(USIM·문자 발송, 식당 키오스크),
   kiosk-2 = 100.74.251.29(식당 키오스크1).
+  **새 태블릿 ADB 셋업 (2026-12-16)**:
+  - **Tailscale APK는 공식 `1.106.4` 고정**: `https://pkgs.tailscale.com/stable/tailscale-android-universal-1.106.4.apk`
+    (SHA-256 `2e74591e1f7ddee4d1070ebe3b1cd7a5786dd882759d0d9a7ca25552147ca7e1`). 최신 `1.106.6`은 실행 직후 Go 패닉(`malformed version.Long value`)으로 종료되므로 쓰지 않는다.
+  - **현장 최소 작업**(Android 11+ 기준, USB/PC 불필요): 키오스크 앱 고정 해제 → Tailscale `1.106.4` 설치·로그인(`100.x.x.x` IP 확인) →
+    설정에서 **항상 켜진 VPN** 켜기 → 개발자 옵션(USB 디버깅 + Wi-Fi 연결 후 무선 디버깅) → 연결 포트(5자리)·페어링 포트·6자리 코드·Tailscale IP 전달
+    (Android 10 이하/무선 디버깅 미지원 기기만 PC USB로 `adb tcpip 5555`).
+  - **dev 서버(`dev-somangpay`) 원격 일괄 처리**: SOCKS5(`127.0.0.1:18081`) 경유 `adb pair`/`connect` →
+    `adb shell settings put global adb_allowed_connection_time 0`(7일 만료 해제) →
+    `adb shell dumpsys deviceidle whitelist +com.tailscale.ipn`(절전 예외) → `adb tcpip 5555` 전환·재연결 확인.
+  - **마무리**: Tailscale 웹 콘솔 Disable key expiry + 관리자 앱 키오스크 상세 `remote_host`에 `100.x.x.x` 등록(재부팅 시 `5555`는 닫히므로 재설정 필요).
 - 무거운 `GET /api/admin/kiosks`(단말기당 매출 집계 쿼리 4개)와 분리해서, 온라인 점만
   갱신하는 경량 `GET /api/admin/kiosks/status`가 있다. `admin.js`의 30초 폴링과 "stats"
   실시간 갱신은 키오스크 탭을 실제로 보고 있을 때가 아니면 이 경량 쪽만 쓴다.
@@ -654,6 +664,13 @@
   `./gradlew assembleKioskDebug -PdevTargetHost=https://<다른-주소>`로 덮어쓴다.
 - CI(`release-apk.yml`)는 `assemble*Release`만 돌리므로 debug 빌드타입/오버레이의
   영향을 받지 않는다.
+
+## 월페이퍼 · 야간 절전 (2026-12-15)
+
+- **구성**: 공용 미디어 라이브러리(`screensaver_items` + `backend/data/screensaver/`) + 단말기별 설정(`kiosk_devices.screensaver_*`, `night_off_*`). UI 표기는 "월페이퍼"(내부 식별자/API 경로는 `screensaver`).
+- **업로드/스트리밍**: 관리자 브라우저가 이미지를 최대 1920px(EXIF 반영)로 축소하고 영상 첫 프레임 썸네일을 480px JPEG로 뽑아 `POST /api/admin/screensaver/items`에 보낸다(이미지 20MB / 영상 100MB). `GET /api/screensaver/media/{filename}`은 HTTP 206 Range와 `immutable` 캐시 헤더로 서빙하며, `frontend/sw.js`는 이 경로를 가로채지 않는다.
+- **nginx 업로드 한도 주의**: nginx 기본 `client_max_body_size`는 1MB라 영상 업로드를 위해 `location /api/`에 `client_max_body_size 110m;` + `proxy_request_buffering off;`가 필요하다(`somangpay-dev`, `somangpay`, `somangpay-church` 모두 적용).
+- **키오스크 동작**: 유휴 대기 후 야간 시간대(KST, `night_off_start`~`night_off_end`)면 화면 끄기(`source: "night"` → `night_off_end`에 자동 복귀), 낮이면 월페이퍼 재생(영상은 무음 `muted playsinline`, 사진은 `contain` + 흐린 배경 복사본 + 느린 Ken Burns + 90초마다 모서리 이동 시계·터치 배지). 월페이퍼 중 QR 카메라는 끄되 NFC 리더는 유지하며, NFC/QR/카드 태깅 시 **결제하지 않고 월페이퍼만 해제**한다. 수동 "화면 끄기"(`source: "manual"`)는 항상 최우선.
 
 ## CLAUDE.md 유지보수
 

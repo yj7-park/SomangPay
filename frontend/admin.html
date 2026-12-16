@@ -16,7 +16,7 @@
   <script src="/src/env-badge.js"></script>
   <script src="src/text-size.js?v=20261207_1500" data-key="admin_text_scale"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261215_1600">
+  <link rel="stylesheet" href="src/style.css?v=20261217_0125">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261213_1700">
   <script src="jsQR.min.js"></script>
   <script>
@@ -463,6 +463,15 @@
            스크롤된다(#redesign3 - 처음엔 고정 높이 안에서만 스크롤했는데 "2단 스크롤"
            문제가 있었다). -->
       <div id="admin-view-kiosk" class="admin-view">
+        <div class="glass-container kiosk-screensaver-list-bar">
+          <div>
+            <div style="font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; gap: 0.45rem;">
+              <span data-icon="photo"></span> 월페이퍼 콘텐츠
+            </div>
+            <div id="screensaver-count-summary" style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.15rem;">불러오는 중…</div>
+          </div>
+          <button type="button" class="btn-primary" style="padding: 0.45rem 0.9rem; min-height: 0; font-size: 0.85rem;" onclick="openScreensaverModal()">관리</button>
+        </div>
         <div class="kiosk-feed" id="kiosk-feed"></div>
       </div>
 
@@ -808,6 +817,61 @@
     </div>
   </div>
 
+  <!-- Screensaver Content Library Modal (키오스크 탭 "월페이퍼 콘텐츠 관리") -->
+  <div id="admin-screensaver-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-box-large" style="max-width: 680px;">
+      <h2 style="font-size: 1.3rem; color: var(--accent-cyan); margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.5rem;"><span data-icon="photo"></span> 월페이퍼 콘텐츠 관리</h2>
+      <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 0.6rem;">전체 키오스크 공용 콘텐츠 목록입니다. 사진(JPG·PNG·WebP, 최대 20MB)·무음 영상(MP4·WebM, 최대 100MB)을 올리고, 카드를 눌러 기간·표시 시간을 바꾸거나 손잡이를 끌어 재생 순서를 바꿀 수 있습니다.</p>
+      <input type="file" id="screensaver-upload-input" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" multiple style="display: none;" onchange="handleScreensaverFileSelected(this)">
+      <div id="screensaver-upload-status" style="display: none; font-size: 0.82rem; color: var(--accent-cyan); margin-bottom: 0.5rem; font-weight: 600;"></div>
+
+      <div class="modal-body">
+        <div id="admin-screensaver-grid" class="screensaver-manage-grid"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn-action" style="background: var(--surface-1); color: var(--text-main);" onclick="closeScreensaverModal()">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screensaver Item Edit Modal -->
+  <div id="admin-screensaver-edit-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-box-large" style="max-width: 410px;">
+      <h2 style="font-size: 1.25rem; color: var(--accent-emerald); margin-bottom: 0.9rem; display: flex; align-items: center; gap: 0.5rem;"><span data-icon="edit"></span> 월페이퍼 항목 수정</h2>
+      <div class="modal-body">
+        <div id="screensaver-edit-preview" style="margin-bottom: 0.9rem; border-radius: 10px; overflow: hidden; background: #0f172a; max-height: 180px; display: flex; align-items: center; justify-content: center;"></div>
+        <div class="form-group">
+          <label class="form-label">제목</label>
+          <input type="text" id="screensaver-edit-title" class="form-control" maxlength="120" placeholder="예: 12월 성탄 안내">
+        </div>
+        <div class="settings-row" style="margin-bottom: 0.9rem;">
+          <label class="form-label" style="margin-bottom: 0;">활성화 (노출 허용)</label>
+          <button type="button" id="screensaver-edit-active" class="switch-toggle is-on" role="switch" aria-checked="true" style="margin-left: auto;" onclick="toggleScreensaverEditActive()"><span class="switch-knob"></span></button>
+        </div>
+        <div class="form-group">
+          <label class="form-label">개별 표시 시간(초, 선택)</label>
+          <input type="number" id="screensaver-edit-duration" class="form-control" min="3" max="600" placeholder="비워두면 키오스크 기본 간격(영상은 끝까지)">
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label">노출 시작일</label>
+            <input type="date" id="screensaver-edit-starts" class="form-control">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label">노출 종료일</label>
+            <input type="date" id="screensaver-edit-ends" class="form-control">
+          </div>
+        </div>
+        <p style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.45rem; margin-bottom: 0;">시작일·종료일(한국 시각 기준)을 비워두면 기간 제한 없이 계속 표시됩니다.</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-action" style="background: var(--surface-1); color: var(--text-main);" onclick="closeScreensaverEditModal()">취소</button>
+        <button class="btn-action btn-primary" id="screensaver-edit-submit" onclick="saveScreensaverItemEdit(this)">저장</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Edit User Info Modal -->
   <div id="admin-user-edit-modal" class="modal-overlay" style="display: none;">
     <div class="modal-box-large" style="max-width: 440px;">
@@ -1045,7 +1109,7 @@
   <script src="src/history-render.js?v=20260831_2306"></script>
   <script src="src/ws-client.js?v=20260904_0500"></script>
   <script src="src/guide-help.js?v=20261208_1500" data-base="guide-video/admin/" data-seen-key="admin_guide_seen"></script>
-  <script src="src/admin.js?v=20261215_1600"></script>
+  <script src="src/admin.js?v=20261217_0125"></script>
   <script src="src/pwa-install.js?v=20261208_1930" data-app-path="/admin" data-app-name="소망페이 관리자" data-installed-key="somang_admin_pwa_installed"></script>
 </body>
 </html>

@@ -35,6 +35,8 @@ const ICON_SVGS = {
   wrench: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94Z"/></svg>',
   // 앱 다운로드 리스트 행 우측 화살표(#settings-redesign) - 풀폭 pill 버튼 3개 대신.
   download: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>',
+  photo: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-4 4-3-3-6 6"/></svg>',
+  moon: '<svg class="icon-line" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>',
 };
 function icon(name) {
   return ICON_SVGS[name] || "";
@@ -1039,6 +1041,7 @@ function initAdminDashboard() {
   loadStatsSummary();
   loadSmsDetectSettings();
   loadKiosks();
+  loadScreensaverItems();
   loadFamilyRequests();
   connectAdminWebSocket();
   setupActivityFeedInfiniteScroll();
@@ -1063,7 +1066,7 @@ const adminRealtime = createRealtimeClient({
     handleAdminRefreshEvent(data.scopes || []).catch(err => console.error("Refresh event error:", err));
   },
   onResume: () => {
-    handleAdminRefreshEvent(["users", "cards", "deposit_queue", "stats", "deposits", "family"])
+    handleAdminRefreshEvent(["users", "cards", "deposit_queue", "stats", "deposits", "family", "screensaver"])
       .catch(err => console.error("Resume refresh error:", err));
     ensureAdminPushSubscriptionFresh();
   },
@@ -1101,6 +1104,9 @@ async function handleAdminRefreshEvent(scopes) {
     // 실제로 보고 있을 때만(kioskListPollTimer가 살아 있음) 전체를 다시 부르고, 그 외에는
     // 온라인 점만 갱신하는 경량 호출로 끝낸다.
     tasks.push(kioskListPollTimer ? loadKiosks() : loadKioskStatuses());
+  }
+  if (scopes.includes("screensaver")) {
+    tasks.push(loadScreensaverItems());
   }
   await Promise.all(tasks);
 
@@ -1176,7 +1182,7 @@ function switchAdminView(viewName, inboxFilter) {
       btn.classList.toggle("active", btn.dataset.view === viewName);
     });
     if (viewName === "search") { renderMemberFeed(); updateFixedViewLayoutMetrics(); }
-    if (viewName === "kiosk") { renderKioskList(); loadKiosks(); startKioskListPolling(); }
+    if (viewName === "kiosk") { renderKioskList(); loadKiosks(); loadScreensaverItems(); startKioskListPolling(); }
     if (viewName === "settings") { refreshAdminPushButtonUI(); refreshSmsSettings(); loadAdminAuthSettings(); }
     if (viewName === "inbox") {
       if (inboxFilter) inboxDepositFilter = inboxFilter === "ALL" ? "" : inboxFilter;
@@ -4543,6 +4549,8 @@ function renderKioskDetail() {
         style="margin-top: 0.4rem;" onblur="saveKioskRemoteHost(${k.id}, this.value)" onkeyup="if(event.key==='Enter') this.blur();">
     </div>
 
+    ${renderKioskScreensaverCardHtml(k)}
+
     <div class="glass-container" style="padding: 1.5rem; overflow: visible; margin-bottom: 1.2rem;">
       <div class="admin-page-title-row kiosk-title-row" style="margin-bottom: 0.8rem;">
         <span style="font-size: 0.85rem; color: var(--text-muted);">메뉴별 매출</span>
@@ -4994,6 +5002,7 @@ function renderKioskRemoteActions(st, online) {
   el.innerHTML = `
     ${pill("nfc", "NFC", st.nfc)}
     ${pill("qr", "QR", st.qr)}
+    ${st.screensaver_active ? pill("screensaver_off", "월페이퍼 중", true) : pill("screensaver_on", "월페이퍼", false)}
     ${ib("reload", "refresh", "새로고침")}
     ${st.pin_supported === false ? "" : ib("pin", st.pinned ? "lock" : "unlock", st.pinned ? "화면 고정 중 (눌러서 해제)" : "화면 고정 꺼짐 (눌러서 고정)")}
     ${ib("settings", "settings", "단말기 관리자 설정")}
@@ -5323,4 +5332,645 @@ async function saveMenuAdd(btn) {
       console.error("saveMenuAdd error:", err);
     }
   });
+}
+
+// ============ 월페이퍼 콘텐츠 관리 & 키오스크별 설정 (2026-12-15) ============
+let screensaverItems = [];
+let editingScreensaverItemId = null;
+let _screensaverDrag = null;
+let _screensaverUploading = false;
+
+async function loadScreensaverItems() {
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/screensaver/items`);
+    if (!res.ok) return;
+    screensaverItems = await res.json();
+    updateScreensaverSummary();
+    const modal = document.getElementById("admin-screensaver-modal");
+    if (modal && modal.style.display !== "none") {
+      renderScreensaverManageGrid();
+    }
+    if (selectedKioskId && !document.activeElement?.closest("#kiosk-screensaver-card")) {
+      renderKioskDetail();
+    }
+  } catch (err) {
+    console.error("loadScreensaverItems error:", err);
+  }
+}
+
+function updateScreensaverSummary() {
+  const el = document.getElementById("screensaver-count-summary");
+  if (!el) return;
+  const total = screensaverItems.length;
+  const active = screensaverItems.filter(it => it.is_active).length;
+  if (total === 0) {
+    el.textContent = "등록된 사진·영상이 없습니다. 눌러서 추가하세요.";
+  } else {
+    el.textContent = `전체 ${total}개 (활성 ${active}개) · 순서/기간 편집`;
+  }
+}
+
+function openScreensaverModal() {
+  renderScreensaverManageGrid();
+  showModal("admin-screensaver-modal");
+  loadScreensaverItems();
+}
+
+function closeScreensaverModal() {
+  hideModal("admin-screensaver-modal");
+}
+
+function formatBytesCompact(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0}B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+function screensaverItemMetaText(item) {
+  const parts = [];
+  if (!item.is_active) parts.push("비활성");
+  if (item.duration_sec) parts.push(`${item.duration_sec}초`);
+  if (item.starts_at || item.ends_at) {
+    parts.push(`${item.starts_at || "~"}~${item.ends_at || ""}`);
+  }
+  parts.push(formatBytesCompact(item.file_size));
+  return parts.join(" · ");
+}
+
+function renderScreensaverManageGrid() {
+  const grid = document.getElementById("admin-screensaver-grid");
+  if (!grid) return;
+
+  grid.innerHTML = screensaverItems.map(item => {
+    const previewSrc = item.thumb_url || (item.media_type === "image" ? item.media_url : "");
+    return `
+      <div class="screensaver-item-card ${item.is_active ? "" : "is-inactive"}" data-item-id="${item.id}" onclick="openScreensaverEditModal(${item.id})" title="항목 수정">
+        <div class="screensaver-thumb-wrap">
+          ${previewSrc
+            ? `<img class="screensaver-thumb-img" src="${escapeHtml(previewSrc)}" alt="" loading="lazy">`
+            : `<div class="screensaver-thumb-fallback">${item.media_type === "video" ? "VIDEO" : "IMG"}</div>`}
+          <span class="screensaver-type-badge">${item.media_type === "video" ? "영상" : "사진"}</span>
+          <button type="button" class="screensaver-delete-btn" onclick="event.stopPropagation(); deleteScreensaverItem(${item.id})" title="삭제">
+            <span data-icon="trash"></span>
+          </button>
+        </div>
+        <div class="screensaver-item-body">
+          <div class="screensaver-item-title">${escapeHtml(item.title)}</div>
+          <div class="screensaver-item-meta">${escapeHtml(screensaverItemMetaText(item))}</div>
+          <span class="screensaver-drag-handle" onclick="event.stopPropagation()" title="끌어서 순서 바꾸기">${MENU_DRAG_GRIP_SVG}</span>
+        </div>
+      </div>
+    `;
+  }).join("") + `
+    <button type="button" class="screensaver-card-add" onclick="triggerScreensaverUpload()" title="사진·영상 추가">
+      <span style="font-size: 1.6rem; line-height: 1;">${icon("plus")}</span>
+      <span>사진·영상 추가</span>
+    </button>
+  `;
+  hydrateIconPlaceholders(grid);
+  grid.querySelectorAll(".screensaver-drag-handle").forEach(h => h.addEventListener("pointerdown", startScreensaverDrag));
+}
+
+function triggerScreensaverUpload() {
+  if (_screensaverUploading) return;
+  const input = document.getElementById("screensaver-upload-input");
+  if (!input) return;
+  input.value = "";
+  input.click();
+}
+
+function setScreensaverUploadStatus(text) {
+  const el = document.getElementById("screensaver-upload-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.style.display = text ? "block" : "none";
+}
+
+function canvasToBlobPromise(canvas, mime, quality) {
+  return new Promise(resolve => {
+    canvas.toBlob(blob => resolve(blob), mime, quality);
+  });
+}
+
+async function loadBitmapOrImage(file) {
+  if (typeof createImageBitmap === "function") {
+    try {
+      return await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch (_) { /* 구형 WebView는 HTMLImageElement 폴백 */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function prepareScreensaverImageUpload(file) {
+  const source = await loadBitmapOrImage(file);
+  const srcW = source.width || source.naturalWidth;
+  const srcH = source.height || source.naturalHeight;
+  try {
+    const maxDim = 1920;
+    const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    const dstW = Math.max(1, Math.round(srcW * scale));
+    const dstH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = dstW;
+    canvas.height = dstH;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(source, 0, 0, dstW, dstH);
+
+    const outMime = file.type === "image/png" && file.size <= 4 * 1024 * 1024
+      ? "image/png"
+      : (file.type === "image/webp" ? "image/webp" : "image/jpeg");
+    const mainBlob = await canvasToBlobPromise(canvas, outMime, 0.88) || file;
+
+    const thumbScale = Math.min(1, 480 / Math.max(srcW, srcH));
+    const tCanvas = document.createElement("canvas");
+    tCanvas.width = Math.max(1, Math.round(srcW * thumbScale));
+    tCanvas.height = Math.max(1, Math.round(srcH * thumbScale));
+    tCanvas.getContext("2d").drawImage(source, 0, 0, tCanvas.width, tCanvas.height);
+    const thumbBlob = await canvasToBlobPromise(tCanvas, "image/jpeg", 0.78);
+
+    const ext = outMime === "image/png" ? ".png" : (outMime === "image/webp" ? ".webp" : ".jpg");
+    const baseName = (file.name || "image").replace(/\.[^.]+$/, "");
+    return {
+      file: new File([mainBlob], `${baseName}${ext}`, { type: outMime }),
+      thumb: thumbBlob ? new File([thumbBlob], `${baseName}_thumb.jpg`, { type: "image/jpeg" }) : null,
+    };
+  } finally {
+    if (typeof source.close === "function") source.close();
+  }
+}
+
+function captureScreensaverVideoThumb(file) {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    const finish = (blob) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.removeAttribute("src");
+      try { video.load(); } catch (_) {}
+      URL.revokeObjectURL(url);
+      resolve(blob ? new File([blob], "thumb.jpg", { type: "image/jpeg" }) : null);
+    };
+    const timer = setTimeout(() => finish(null), 3500);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.onerror = () => finish(null);
+    video.onloadedmetadata = () => {
+      const target = Number.isFinite(video.duration) && video.duration > 0 ? Math.min(0.5, video.duration / 3) : 0;
+      try { video.currentTime = target; } catch (_) { finish(null); }
+    };
+    video.onseeked = async () => {
+      try {
+        const w = video.videoWidth || 480;
+        const h = video.videoHeight || 270;
+        const scale = Math.min(1, 480 / Math.max(w, h));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(w * scale));
+        canvas.height = Math.max(1, Math.round(h * scale));
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await canvasToBlobPromise(canvas, "image/jpeg", 0.78);
+        finish(blob);
+      } catch (_) {
+        finish(null);
+      }
+    };
+    video.src = url;
+  });
+}
+
+async function handleScreensaverFileSelected(input) {
+  const files = [...(input?.files || [])];
+  if (files.length === 0 || _screensaverUploading) return;
+  _screensaverUploading = true;
+  let uploaded = 0;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const raw = files[i];
+      const lower = (raw.name || "").toLowerCase();
+      const isImg = raw.type.startsWith("image/") || /\.(jpe?g|png|webp)$/.test(lower);
+      const isVid = raw.type.startsWith("video/") || /\.(mp4|webm)$/.test(lower);
+      if (!isImg && !isVid) {
+        await showAlertModal(`"${raw.name}"은(는) 지원하지 않는 형식입니다.\n(JPG, PNG, WebP, MP4, WebM만 가능)`);
+        continue;
+      }
+      if (isImg && raw.size > 20 * 1024 * 1024) {
+        await showAlertModal(`"${raw.name}" 이미지가 20MB를 넘습니다.`);
+        continue;
+      }
+      if (isVid && raw.size > 100 * 1024 * 1024) {
+        await showAlertModal(`"${raw.name}" 영상이 100MB를 넘습니다.`);
+        continue;
+      }
+
+      setScreensaverUploadStatus(`(${i + 1}/${files.length}) "${raw.name}" 준비·업로드 중…`);
+      const fd = new FormData();
+      const defaultTitle = (raw.name || "월페이퍼").replace(/\.[^.]+$/, "").slice(0, 120);
+      fd.append("title", defaultTitle);
+
+      if (isImg) {
+        try {
+          const prepped = await prepareScreensaverImageUpload(raw);
+          fd.append("file", prepped.file);
+          if (prepped.thumb) fd.append("thumb", prepped.thumb);
+        } catch (err) {
+          console.warn("image prep fallback:", err);
+          fd.append("file", raw);
+        }
+      } else {
+        const thumbFile = await captureScreensaverVideoThumb(raw);
+        fd.append("file", raw);
+        if (thumbFile) fd.append("thumb", thumbFile);
+      }
+
+      const res = await adminFetch(`${API_BASE}/admin/screensaver/items`, {
+        method: "POST",
+        body: fd,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        await showAlertModal(`"${raw.name}" 업로드 실패: ${err.detail || `HTTP ${res.status}`}`);
+        continue;
+      }
+      uploaded++;
+    }
+    if (uploaded > 0) {
+      showToast(`${uploaded}개 항목을 올렸습니다.`);
+      await loadScreensaverItems();
+    }
+  } catch (err) {
+    console.error("screensaver upload error:", err);
+    await showAlertModal("업로드 중 오류가 발생했습니다.");
+  } finally {
+    _screensaverUploading = false;
+    setScreensaverUploadStatus("");
+    if (input) input.value = "";
+  }
+}
+
+function startScreensaverDrag(e) {
+  const card = e.currentTarget.closest(".screensaver-item-card");
+  const grid = document.getElementById("admin-screensaver-grid");
+  if (!card || !grid) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const before = [...grid.querySelectorAll(".screensaver-item-card")].map(c => c.dataset.itemId).join(",");
+  _screensaverDrag = { card, grid, before, pointerId: e.pointerId };
+  card.classList.add("is-dragging");
+  window.addEventListener("pointermove", moveScreensaverDrag);
+  window.addEventListener("pointerup", endScreensaverDrag);
+  window.addEventListener("pointercancel", endScreensaverDrag);
+}
+
+function moveScreensaverDrag(e) {
+  if (!_screensaverDrag || e.pointerId !== _screensaverDrag.pointerId) return;
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest(".screensaver-item-card");
+  const { card, grid } = _screensaverDrag;
+  if (!target || target === card || target.parentElement !== grid) return;
+  const cards = [...grid.querySelectorAll(".screensaver-item-card")];
+  if (cards.indexOf(card) < cards.indexOf(target)) target.after(card);
+  else target.before(card);
+}
+
+async function endScreensaverDrag(e) {
+  if (!_screensaverDrag || e.pointerId !== _screensaverDrag.pointerId) return;
+  const { card, grid, before } = _screensaverDrag;
+  _screensaverDrag = null;
+  window.removeEventListener("pointermove", moveScreensaverDrag);
+  window.removeEventListener("pointerup", endScreensaverDrag);
+  window.removeEventListener("pointercancel", endScreensaverDrag);
+  card.classList.remove("is-dragging");
+  const ids = [...grid.querySelectorAll(".screensaver-item-card")].map(c => Number(c.dataset.itemId));
+  if (ids.join(",") === before) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/screensaver/items/order`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item_ids: ids }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast("월페이퍼 순서를 바꿨습니다.");
+  } catch (err) {
+    console.error("screensaver reorder error:", err);
+    await showAlertModal("순서 저장에 실패했습니다.");
+  }
+  await loadScreensaverItems();
+}
+
+function setSwitchToggleUi(el, on) {
+  if (!el) return;
+  el.classList.toggle("is-on", !!on);
+  el.setAttribute("aria-checked", on ? "true" : "false");
+}
+
+function openScreensaverEditModal(itemId) {
+  const item = screensaverItems.find(x => x.id === itemId);
+  if (!item) return;
+  editingScreensaverItemId = itemId;
+  const prev = document.getElementById("screensaver-edit-preview");
+  if (prev) {
+    if (item.media_type === "video") {
+      prev.innerHTML = `<video src="${escapeHtml(item.media_url)}" ${item.thumb_url ? `poster="${escapeHtml(item.thumb_url)}"` : ""} muted playsinline controls style="max-width: 100%; max-height: 180px;"></video>`;
+    } else {
+      prev.innerHTML = `<img src="${escapeHtml(item.media_url)}" alt="" style="max-width: 100%; max-height: 180px; object-fit: contain;">`;
+    }
+  }
+  document.getElementById("screensaver-edit-title").value = item.title || "";
+  document.getElementById("screensaver-edit-duration").value = item.duration_sec ?? "";
+  document.getElementById("screensaver-edit-starts").value = item.starts_at || "";
+  document.getElementById("screensaver-edit-ends").value = item.ends_at || "";
+  setSwitchToggleUi(document.getElementById("screensaver-edit-active"), item.is_active);
+  showModal("admin-screensaver-edit-modal");
+}
+
+function closeScreensaverEditModal() {
+  editingScreensaverItemId = null;
+  const prev = document.getElementById("screensaver-edit-preview");
+  if (prev) prev.innerHTML = "";
+  hideModal("admin-screensaver-edit-modal");
+}
+
+function toggleScreensaverEditActive() {
+  const btn = document.getElementById("screensaver-edit-active");
+  if (!btn) return;
+  setSwitchToggleUi(btn, !btn.classList.contains("is-on"));
+}
+
+async function saveScreensaverItemEdit(btn) {
+  const itemId = editingScreensaverItemId;
+  if (!itemId) return;
+  const title = (document.getElementById("screensaver-edit-title")?.value || "").trim();
+  if (!title) {
+    await showAlertModal("제목을 입력하세요.");
+    return;
+  }
+  const durRaw = (document.getElementById("screensaver-edit-duration")?.value || "").trim();
+  let durationSec = null;
+  if (durRaw !== "") {
+    durationSec = Number(durRaw);
+    if (!Number.isInteger(durationSec) || durationSec < 3 || durationSec > 600) {
+      await showAlertModal("표시 시간은 3초~600초 사이의 정수로 입력하세요.");
+      return;
+    }
+  }
+  const startsAt = (document.getElementById("screensaver-edit-starts")?.value || "").trim() || null;
+  const endsAt = (document.getElementById("screensaver-edit-ends")?.value || "").trim() || null;
+  if (startsAt && endsAt && startsAt > endsAt) {
+    await showAlertModal("종료일은 시작일보다 빠를 수 없습니다.");
+    return;
+  }
+  const isActive = !!document.getElementById("screensaver-edit-active")?.classList.contains("is-on");
+
+  await withButtonLock(btn, async () => {
+    try {
+      const res = await adminFetch(`${API_BASE}/admin/screensaver/items/${itemId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          duration_sec: durationSec,
+          is_active: isActive,
+          starts_at: startsAt,
+          ends_at: endsAt,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        await showAlertModal(`저장 실패: ${err.detail || "오류 발생"}`);
+        return;
+      }
+      showToast("월페이퍼 항목을 저장했습니다.");
+      closeScreensaverEditModal();
+      await loadScreensaverItems();
+    } catch (err) {
+      console.error("saveScreensaverItemEdit error:", err);
+      await showAlertModal("서버 연결에 실패했습니다.");
+    }
+  });
+}
+
+async function deleteScreensaverItem(itemId) {
+  const item = screensaverItems.find(x => x.id === itemId);
+  if (!item) return;
+  if (!(await showConfirmModal(`"${item.title}" 콘텐츠를 삭제하시겠습니까?\n배정된 키오스크에서도 즉시 제거됩니다.`))) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/screensaver/items/${itemId}`, { method: "DELETE" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      await showAlertModal(`삭제 실패: ${err.detail || "오류 발생"}`);
+      return;
+    }
+    showToast("콘텐츠를 삭제했습니다.");
+    await Promise.all([loadScreensaverItems(), loadKiosks()]);
+  } catch (err) {
+    console.error("deleteScreensaverItem error:", err);
+    await showAlertModal("삭제 중 오류가 발생했습니다.");
+  }
+}
+
+function renderKioskScreensaverCardHtml(k) {
+  const useAll = k.screensaver_item_ids === null || k.screensaver_item_ids === undefined;
+  const selectedIds = Array.isArray(k.screensaver_item_ids) ? k.screensaver_item_ids : [];
+  const idleSec = k.screensaver_idle_sec ?? 180;
+  const slideSec = k.screensaver_slide_sec ?? 10;
+
+  return `
+    <div id="kiosk-screensaver-card" class="glass-container" style="padding: 1.5rem; margin-bottom: 1.2rem;">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+        <span style="font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.4rem;">
+          <span data-icon="photo"></span> 월페이퍼 · 야간 절전
+        </span>
+        <span id="kiosk-screensaver-save-status" style="font-size: 0.78rem; font-weight: 700; opacity: 0; transition: opacity 0.2s;"></span>
+      </div>
+
+      <div class="settings-row" style="margin-bottom: 0.75rem;">
+        <span style="font-weight: 600;">월페이퍼 사용</span>
+        <div style="margin-left: auto; display: flex; align-items: center; gap: 0.55rem;">
+          <button type="button" class="btn-action" style="padding: 0.25rem 0.6rem; min-height: 0; font-size: 0.78rem; flex: none; background: var(--surface-1); color: var(--text-main);" onclick="previewKioskScreensaverCommand(${k.id}, 'screensaver_on')" ${k.is_online ? "" : "disabled"}>즉시 켜기</button>
+          <button type="button" id="ks-cfg-enabled" class="switch-toggle ${k.screensaver_enabled ? "is-on" : ""}" role="switch" aria-checked="${k.screensaver_enabled ? "true" : "false"}" onclick="toggleKioskScreensaverEnabled(${k.id})"><span class="switch-knob"></span></button>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.9rem;">
+        <div>
+          <label class="form-label" style="font-size: 0.78rem;">대기 시간(초)</label>
+          <input type="number" id="ks-cfg-idle-sec" class="form-control" min="15" max="3600" value="${idleSec}" style="margin-bottom: 0;" onchange="saveKioskScreensaverSettings(${k.id})">
+        </div>
+        <div>
+          <label class="form-label" style="font-size: 0.78rem;">전환 간격(초)</label>
+          <input type="number" id="ks-cfg-slide-sec" class="form-control" min="3" max="120" value="${slideSec}" style="margin-bottom: 0;" onchange="saveKioskScreensaverSettings(${k.id})">
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.35rem;">
+        <label class="form-label" style="margin-bottom: 0;">표시할 콘텐츠</label>
+        <button type="button" class="btn-action" style="padding: 0.2rem 0.55rem; min-height: 0; font-size: 0.75rem; flex: none; background: none; color: var(--accent-cyan);" onclick="openScreensaverModal()">콘텐츠 관리</button>
+      </div>
+      <div class="seg-control" style="margin-bottom: 0.5rem;">
+        <button type="button" class="${useAll ? "is-on" : ""}" onclick="setKioskScreensaverPickMode(${k.id}, true)">전체 사용</button>
+        <button type="button" class="${useAll ? "" : "is-on"}" onclick="setKioskScreensaverPickMode(${k.id}, false)">선택한 항목만</button>
+      </div>
+      ${useAll
+        ? `<p style="font-size: 0.78rem; color: var(--text-muted); margin: 0 0 1rem;">활성화된 월페이퍼 콘텐츠(${screensaverItems.filter(it => it.is_active).length}개)가 자동으로 모두 재생됩니다.</p>`
+        : (screensaverItems.length === 0
+            ? `<p style="font-size: 0.78rem; color: var(--text-muted); margin: 0 0 1rem;">등록된 월페이퍼 콘텐츠가 없습니다.</p>`
+            : `<div class="screensaver-kiosk-pick-grid" style="margin-bottom: 1rem;">
+                ${screensaverItems.map(item => {
+                  const picked = selectedIds.includes(item.id);
+                  const previewSrc = item.thumb_url || (item.media_type === "image" ? item.media_url : "");
+                  return `
+                    <button type="button" class="screensaver-pick-card ${picked ? "is-selected" : ""}" onclick="toggleKioskScreensaverItem(${k.id}, ${item.id})">
+                      ${previewSrc
+                        ? `<img class="screensaver-pick-thumb" src="${escapeHtml(previewSrc)}" alt="" loading="lazy">`
+                        : `<div class="screensaver-pick-thumb" style="display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:0.75rem;">${item.media_type === "video" ? "VIDEO" : "IMG"}</div>`}
+                      <span class="screensaver-pick-check">${picked ? icon("check") : ""}</span>
+                      <div class="screensaver-pick-label">${escapeHtml(item.title)}</div>
+                    </button>
+                  `;
+                }).join("")}
+              </div>`)}
+
+      <div style="border-top: 1px solid var(--border-glass); padding-top: 0.9rem;">
+        <div class="settings-row" style="margin-bottom: 0.65rem;">
+          <span style="font-weight: 600; display: flex; align-items: center; gap: 0.35rem;"><span data-icon="moon"></span> 야간 자동 화면 끄기 (KST)</span>
+          <button type="button" id="ks-cfg-night-enabled" class="switch-toggle ${k.night_off_enabled ? "is-on" : ""}" role="switch" aria-checked="${k.night_off_enabled ? "true" : "false"}" style="margin-left: auto;" onclick="toggleKioskNightOff(${k.id})"><span class="switch-knob"></span></button>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem;">
+          <div>
+            <label class="form-label" style="font-size: 0.78rem;">끄는 시각</label>
+            <input type="time" id="ks-cfg-night-start" class="form-control" value="${escapeHtml(k.night_off_start || "22:00")}" style="margin-bottom: 0;" onchange="saveKioskScreensaverSettings(${k.id})">
+          </div>
+          <div>
+            <label class="form-label" style="font-size: 0.78rem;">켜는 시각</label>
+            <input type="time" id="ks-cfg-night-end" class="form-control" value="${escapeHtml(k.night_off_end || "07:00")}" style="margin-bottom: 0;" onchange="saveKioskScreensaverSettings(${k.id})">
+          </div>
+        </div>
+        <p style="font-size: 0.75rem; color: var(--text-muted); margin: 0.45rem 0 0;">설정된 야간 시간에는 유휴 대기 후 화면이 꺼지며, 켜는 시각이 되면 자동으로 복귀합니다.</p>
+      </div>
+    </div>
+  `;
+}
+
+function flashKioskScreensaverStatus(success, text) {
+  const el = document.getElementById("kiosk-screensaver-save-status");
+  if (!el) return;
+  el.textContent = text || (success ? "저장됨" : "저장 실패");
+  el.style.color = success ? "var(--accent-emerald)" : "var(--accent-danger)";
+  el.style.opacity = "1";
+  clearTimeout(window._kioskScreensaverSaveTimer);
+  window._kioskScreensaverSaveTimer = setTimeout(() => { el.style.opacity = "0"; }, 1600);
+}
+
+async function patchKioskScreensaver(kioskId, payload, { rerender = false } = {}) {
+  const k = kiosks.find(x => x.id === kioskId);
+  if (!k) return;
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      flashKioskScreensaverStatus(false);
+      await showAlertModal(err.detail || "설정을 저장하지 못했습니다.");
+      return;
+    }
+    Object.assign(k, payload);
+    flashKioskScreensaverStatus(true);
+    if (rerender) renderKioskDetail();
+  } catch (err) {
+    console.error("patchKioskScreensaver error:", err);
+    flashKioskScreensaverStatus(false);
+  }
+}
+
+function toggleKioskScreensaverEnabled(kioskId) {
+  const k = kiosks.find(x => x.id === kioskId);
+  if (!k) return;
+  const next = !k.screensaver_enabled;
+  setSwitchToggleUi(document.getElementById("ks-cfg-enabled"), next);
+  patchKioskScreensaver(kioskId, { screensaver_enabled: next });
+}
+
+function toggleKioskNightOff(kioskId) {
+  const k = kiosks.find(x => x.id === kioskId);
+  if (!k) return;
+  const next = !k.night_off_enabled;
+  setSwitchToggleUi(document.getElementById("ks-cfg-night-enabled"), next);
+  patchKioskScreensaver(kioskId, { night_off_enabled: next });
+}
+
+function setKioskScreensaverPickMode(kioskId, useAll) {
+  const k = kiosks.find(x => x.id === kioskId);
+  if (!k) return;
+  if (useAll && k.screensaver_item_ids === null) return;
+  if (!useAll && Array.isArray(k.screensaver_item_ids)) return;
+  const nextIds = useAll ? null : screensaverItems.filter(it => it.is_active).map(it => it.id);
+  patchKioskScreensaver(kioskId, { screensaver_item_ids: nextIds }, { rerender: true });
+}
+
+function toggleKioskScreensaverItem(kioskId, itemId) {
+  const k = kiosks.find(x => x.id === kioskId);
+  if (!k) return;
+  const cur = Array.isArray(k.screensaver_item_ids) ? [...k.screensaver_item_ids] : [];
+  const next = cur.includes(itemId) ? cur.filter(id => id !== itemId) : [...cur, itemId];
+  patchKioskScreensaver(kioskId, { screensaver_item_ids: next }, { rerender: true });
+}
+
+async function saveKioskScreensaverSettings(kioskId) {
+  const k = kiosks.find(x => x.id === kioskId);
+  if (!k) return;
+  const idleRaw = Number(document.getElementById("ks-cfg-idle-sec")?.value);
+  const slideRaw = Number(document.getElementById("ks-cfg-slide-sec")?.value);
+  const nightStart = (document.getElementById("ks-cfg-night-start")?.value || "22:00").trim();
+  const nightEnd = (document.getElementById("ks-cfg-night-end")?.value || "07:00").trim();
+  if (!Number.isInteger(idleRaw) || idleRaw < 15 || idleRaw > 3600) {
+    await showAlertModal("대기 시간은 15초~3600초 사이의 정수로 입력하세요.");
+    renderKioskDetail();
+    return;
+  }
+  if (!Number.isInteger(slideRaw) || slideRaw < 3 || slideRaw > 120) {
+    await showAlertModal("전환 간격은 3초~120초 사이의 정수로 입력하세요.");
+    renderKioskDetail();
+    return;
+  }
+  await patchKioskScreensaver(kioskId, {
+    screensaver_idle_sec: idleRaw,
+    screensaver_slide_sec: slideRaw,
+    night_off_start: nightStart,
+    night_off_end: nightEnd,
+  });
+}
+
+async function previewKioskScreensaverCommand(kioskId, cmd) {
+  try {
+    const res = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/command`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cmd }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.detail || "명령을 보내지 못했어요.");
+      return;
+    }
+    showToast(cmd === "screensaver_on" ? "월페이퍼 미리보기 신호를 보냈습니다." : "월페이퍼 해제 신호를 보냈습니다.");
+  } catch (err) {
+    showToast("명령을 보내지 못했어요.");
+  }
 }

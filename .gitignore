@@ -7,3 +7,6 @@ __pycache__/
 
 # 가이드 영상 장별 재생기(약 34MB, ~/somangpay-guide gen_embed.py로 생성) - git엔 안 넣고 deploy.sh가 작업 폴더 그대로 올린다
 frontend/guide-video/
+
+# 월페이퍼 업로드 미디어 (실데이터 - git 추적 제외)
+backend/data/screensaver/

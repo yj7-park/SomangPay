@@ -18,7 +18,7 @@
   <script src="/app-env.js"></script>
   <script src="/src/env-badge.js"></script>
   <meta name="theme-color" content="#000000">
-  <link rel="stylesheet" href="src/style.css?v=20261215_1600">
+  <link rel="stylesheet" href="src/style.css?v=20261217_0125">
   <link rel="stylesheet" href="src/instagram-theme.css?v=20261025_1500">
   <script src="jsQR.min.js"></script>
   <script>
@@ -36,6 +36,14 @@
        body 맨 앞에 둔다: 파일 끝에 두면 닫히지 않은 #kiosk-admin-modal 안으로 들어가 숨겨진 설정 창과 함께
        크기 0으로 그려졌다(2026-11-25 실기기 확인). kiosk.js turnOffKioskScreen도 body 직속으로 한 번 더 옮긴다. -->
   <div id="kiosk-screen-off-overlay" onclick="onKioskScreenOffOverlayTouch(event)" style="display: none; position: fixed; inset: 0; z-index: 2147483647; background: #000; align-items: flex-end; justify-content: center; padding-bottom: 2.5rem; color: rgba(255,255,255,0.18); font-size: 0.95rem; touch-action: none; user-select: none;">화면을 터치하면 켜집니다</div>
+  <!-- 월페이퍼 덮개 - 야간/수동 화면 끄기 아래층(z-index: 2147483640), 터치 시 0.4초 투명 방어막으로 오터치 방지 -->
+  <div id="kiosk-screensaver-overlay" onclick="onKioskScreensaverTouch(event)" style="display: none;">
+    <div id="kiosk-screensaver-stage" class="kiosk-screensaver-stage"></div>
+    <div id="kiosk-screensaver-hud" class="kiosk-screensaver-hud pos-br">
+      <div class="kiosk-screensaver-clock" id="kiosk-screensaver-clock"></div>
+      <div class="kiosk-screensaver-hint">화면을 터치해 결제하세요</div>
+    </div>
+  </div>
   <!-- 화면이 그려지기 전에 저장된 테마를 먼저 얹어서 깜빡임(FOUC - 다크로 잠깐 그려졌다가
        라이트로 바뀌는 현상)을 막는다. 실제 토글 로직/버튼 UI는 kiosk.js의
        setKioskTheme()/initKioskTheme() 참고 - 저장값이 없으면(기본값 "시스템") 아무 속성도
@@ -462,6 +470,6 @@
        통일(#redesign) - formatHistoryTime(), kiosk.js의 loadRecentPaymentsHistory/
        addRecentPayment 참고. -->
   <script src="src/history-render.js?v=20260831_2306"></script>
-  <script src="src/kiosk.js?v=20261215_1600"></script>
+  <script src="src/kiosk.js?v=20261217_0125"></script>
 </body>
 </html>

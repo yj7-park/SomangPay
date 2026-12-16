@@ -283,6 +283,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   restoreKioskQrScanner(); // 이 기기에서 켜 두었던 QR 스캐너 복원
   initKioskPinToggle();
   initKioskTheme();
+  loadKioskScreensaverConfig();
+  initKioskScreensaver();
 
   // USB Barcode / QR Code Scanner Keyboard Emulation Listener
   window.addEventListener("keydown", (e) => {
@@ -1077,10 +1079,15 @@ const kioskRealtime = createRealtimeClient({
   onMessage: (data) => {
     if (data.type === "command") { runKioskRemoteCommand(data.cmd); return; }
     if (data.type !== "refresh") return;
-    if ((data.scopes || []).includes("menu")) handleKioskMenuRefresh();
+    const scopes = data.scopes || [];
+    if (scopes.includes("menu")) handleKioskMenuRefresh();
+    if (scopes.includes("screensaver")) loadKioskScreensaverConfig();
   },
   onResume: () => {
-    if (currentDeviceUuid) handleKioskMenuRefresh();
+    if (currentDeviceUuid) {
+      handleKioskMenuRefresh();
+      loadKioskScreensaverConfig();
+    }
   },
   // 관리자 화면의 "온라인" 표시는 이 키오스크 화면이 실제로 떠 있을 때만이어야 한다
   // (모바일 PWA가 백그라운드로 가면 소켓은 한동안 살아 있어도 화면은 안 보임). 연결 직후와
@@ -1342,7 +1349,15 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
   wakeKioskScreen();
   // 설정 진입 인증 창(QR·NFC 방식)이 떠 있으면 결제가 아니라 관리자 인증으로 보낸다(#admin-account).
   if (isKioskCardAuthPending()) {
+    hideKioskScreensaver();
     verifyKioskAdminCard(cardUid);
+    return;
+  }
+  // 월페이퍼 중 카드/QR 태깅 시에는 월페이퍼만 해제하고 결제는 실행하지 않는다(메뉴/금액 확인 후 다시 태그).
+  if (kioskScreensaverActive) {
+    hideKioskScreensaver();
+    markKioskActivity();
+    appendDebugLog("[월페이퍼] 카드/QR 인식으로 월페이퍼 해제 (결제 미실행)", "INFO");
     return;
   }
   // 서버와 통신이 안 되는 동안은 결제 기능 자체를 막는다(화면도 "지금은 사용할 수 없습니다.").
@@ -1834,8 +1849,10 @@ const KIOSK_REMOTE_COMMANDS = {
   reload: () => triggerAppVersionRefresh(),
   pin: () => toggleKioskScreenPinning(),
   settings: () => openKioskAdminPinModal(),
-  screen_off: () => turnOffKioskScreen(),
+  screen_off: () => turnOffKioskScreen({ source: "manual" }),
   screen_on: () => wakeKioskScreen(),
+  screensaver_on: () => showKioskScreensaver({ force: true }),
+  screensaver_off: () => { hideKioskScreensaver(); markKioskActivity(); },
 };
 
 function runKioskRemoteCommand(cmd) {
@@ -1858,6 +1875,8 @@ function readKioskRemoteState() {
     pin_supported: pinSupported,
     pinned,
     screen_off: !!kioskScreenOff,
+    screen_off_source: kioskScreenOffSource,
+    screensaver_active: !!kioskScreensaverActive,
   };
 }
 
@@ -1878,6 +1897,7 @@ setInterval(() => reportKioskRemoteState(false), 1500);
 // 카드/QR이 인식되면 바로 켠다 - 꺼진 화면에서 결제가 조용히 처리되지 않게 결제 진입(triggerKioskPayment)
 // 맨 위에서 먼저 깨운다.
 let kioskScreenOff = false;
+let kioskScreenOffSource = null; // "manual" | "night" | null
 let qrSuspendedForScreenOff = false;
 let kioskScreenWakeTimer = null; // 화면 끄기 때문에 꺼 둔 QR 카메라 - 켤 때 다시 연다
 // 페이지를 새로 불러오면(새로고침·버전 갱신) JS는 화면 켜짐 상태로 시작하므로 네이티브 밝기·리더 절전도 풀어 둔다.
@@ -1889,12 +1909,22 @@ function setKioskNativeScreenDimmed(dim) {
   }
 }
 
-function turnOffKioskScreen() {
+function turnOffKioskScreen(opts = {}) {
+  const source = opts.source || "manual";
   const overlay = document.getElementById("kiosk-screen-off-overlay");
-  if (!overlay || kioskScreenOff) return;
+  if (!overlay) return;
+  if (kioskScreenOff) {
+    // 야간 자동으로 꺼진 상태에서 관리자가 수동 "화면 끄기"를 누르면 수동 우선으로 올린다(아침에 자동으로 안 깨움).
+    if (source === "manual") kioskScreenOffSource = "manual";
+    return;
+  }
+  if (kioskScreensaverActive) {
+    hideKioskScreensaver({ transferQrSuspendToScreenOff: true, instant: true });
+  }
   // 숨겨진 모달 안에 들어가 있으면(kiosk.html 마크업이 꼬였을 때) 크기 0으로 그려져 안 보인다 - body 직속으로.
   if (overlay.parentElement !== document.body) document.body.appendChild(overlay);
   kioskScreenOff = true;
+  kioskScreenOffSource = source;
   clearTimeout(kioskScreenWakeTimer);
   overlay.style.background = "#000";
   overlay.style.color = "rgba(255,255,255,0.18)";
@@ -1902,16 +1932,18 @@ function turnOffKioskScreen() {
   // 절전(2026-12-13): QR 카메라를 끈다(켜 둔 기억값은 그대로 - 켤 때 다시 연다). 카드 리더는 새 APK의
   // setScreenDimmed(true)가 같이 멈춘다 - 그래서 꺼진 화면은 터치로만 깨운다(옛 APK는 리더가 계속 돌아 카드로도 깸).
   if (!kioskTestMode && (isCameraScanning || isQrStartPending())) {
-    stopCameraScanner({ keepReaderPaused: true, reason: "화면 끄기" });
+    stopCameraScanner({ keepReaderPaused: true, reason: source === "night" ? "야간 자동 화면 끄기" : "화면 끄기" });
     qrSuspendedForScreenOff = true;
   }
   setKioskNativeScreenDimmed(true);
-  appendDebugLog("[화면] 화면 끄기 - 카메라·카드 리더 절전, 터치하면 켜집니다.", "INFO");
+  appendDebugLog(`[화면] ${source === "night" ? "야간 절전 화면 끄기" : "화면 끄기"} - 카메라·카드 리더 절전, 터치하면 켜집니다.`, "INFO");
 }
 
 function wakeKioskScreen() {
   if (!kioskScreenOff) return;
   kioskScreenOff = false;
+  kioskScreenOffSource = null;
+  markKioskActivity();
   const overlay = document.getElementById("kiosk-screen-off-overlay");
   // 깨우는 터치(연달아 두 번 누름 포함)가 아래 메뉴 버튼으로 넘어가지 않게 0.4초 동안 투명한 덮개로 받아낸다.
   if (overlay) {
@@ -1943,6 +1975,425 @@ function wakeKioskScreen() {
 function onKioskScreenOffOverlayTouch(e) {
   if (e) { e.preventDefault(); e.stopPropagation(); }
   wakeKioskScreen();
+}
+
+// ---------------- 월페이퍼(사진/영상 슬라이드쇼) + 야간 자동 화면 끄기 ----------------
+let kioskScreensaverConfig = {
+  enabled: false,
+  idle_sec: 180,
+  slide_sec: 10,
+  night_off_enabled: false,
+  night_off_start: "22:00",
+  night_off_end: "07:00",
+  items: [],
+};
+let kioskScreensaverActive = false;
+let kioskScreensaverIndex = 0;
+let kioskScreensaverLastTouchMs = Date.now();
+let kioskScreensaverSlideTimer = null;
+let kioskScreensaverHudTimer = null;
+let kioskScreensaverHudPosIdx = 0;
+let kioskScreensaverClockTimer = null;
+let kioskScreensaverWakeTimer = null;
+let kioskScreensaverCheckTimer = null;
+let qrSuspendedForScreensaver = false;
+let kioskScreensaverRenderToken = 0;
+let kioskScreensaverErrorStreak = 0;
+let lastScreensaverKstDate = "";
+const KIOSK_SCREENSAVER_HUD_POS = ["pos-br", "pos-bl", "pos-tl", "pos-tr"];
+
+function getKstTimeParts(now = new Date()) {
+  const kst = new Date(now.getTime() + 9 * 3600000);
+  const y = kst.getUTCFullYear();
+  const m = String(kst.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(kst.getUTCDate()).padStart(2, "0");
+  const h = kst.getUTCHours();
+  const min = kst.getUTCMinutes();
+  return {
+    dateStr: `${y}-${m}-${d}`,
+    month: kst.getUTCMonth() + 1,
+    day: kst.getUTCDate(),
+    weekday: ["일", "월", "화", "수", "목", "금", "토"][kst.getUTCDay()],
+    hours: h,
+    minutes: min,
+    minutesOfDay: h * 60 + min,
+  };
+}
+
+function parseHhmmMinutes(hhmm) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || "").trim());
+  if (!m) return null;
+  const h = Number(m[1]), min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+function isWithinKioskNightWindow(cfg, now = new Date()) {
+  if (!cfg || !cfg.night_off_enabled) return false;
+  const start = parseHhmmMinutes(cfg.night_off_start);
+  const end = parseHhmmMinutes(cfg.night_off_end);
+  if (start === null || end === null || start === end) return false;
+  const cur = getKstTimeParts(now).minutesOfDay;
+  if (start < end) return cur >= start && cur < end;
+  return cur >= start || cur < end;
+}
+
+function markKioskActivity() {
+  kioskScreensaverLastTouchMs = Date.now();
+}
+
+function hasAnyOpenKioskModal() {
+  const ids = ["payment-modal", "repeat-pay-modal", "kiosk-register-modal", "kiosk-pin-modal", "kiosk-admin-modal"];
+  return ids.some(id => {
+    const el = document.getElementById(id);
+    return !!(el && el.style.display && el.style.display !== "none");
+  });
+}
+
+function isKioskIdleForScreensaver() {
+  if (isKioskPaymentProcessing || kioskCardAuthBusy) return false;
+  if (Date.now() < noMenuErrorUntil) return false;
+  if (hasAnyOpenKioskModal()) return false;
+  return true;
+}
+
+async function loadKioskScreensaverConfig() {
+  if (!currentDeviceUuid || !kioskRegistered) return;
+  try {
+    const res = await fetch(`${API_BASE}/kiosk/screensaver?device_uuid=${encodeURIComponent(currentDeviceUuid)}`);
+    if (!res.ok) return;
+    const cfg = await res.json();
+    kioskScreensaverConfig = cfg;
+    lastScreensaverKstDate = getKstTimeParts().dateStr;
+    if (kioskScreensaverActive) {
+      const items = Array.isArray(cfg.items) ? cfg.items : [];
+      if (!cfg.enabled || items.length === 0) {
+        hideKioskScreensaver();
+      } else {
+        kioskScreensaverIndex = kioskScreensaverIndex % items.length;
+        renderCurrentScreensaverSlide();
+      }
+    }
+    reportKioskRemoteState(false);
+  } catch (e) {
+    console.warn("loadKioskScreensaverConfig error:", e);
+  }
+}
+
+function updateScreensaverHudClock() {
+  const el = document.getElementById("kiosk-screensaver-clock");
+  if (!el) return;
+  const t = getKstTimeParts();
+  const ampm = t.hours < 12 ? "오전" : "오후";
+  const h12 = t.hours % 12 || 12;
+  const mm = String(t.minutes).padStart(2, "0");
+  el.textContent = `${t.month}월 ${t.day}일 (${t.weekday}) · ${ampm} ${h12}:${mm}`;
+}
+
+function shiftScreensaverHudPosition() {
+  const hud = document.getElementById("kiosk-screensaver-hud");
+  if (!hud) return;
+  KIOSK_SCREENSAVER_HUD_POS.forEach(cls => hud.classList.remove(cls));
+  kioskScreensaverHudPosIdx = (kioskScreensaverHudPosIdx + 1) % KIOSK_SCREENSAVER_HUD_POS.length;
+  hud.classList.add(KIOSK_SCREENSAVER_HUD_POS[kioskScreensaverHudPosIdx]);
+}
+
+function clearScreensaverTimers() {
+  clearTimeout(kioskScreensaverSlideTimer);
+  kioskScreensaverSlideTimer = null;
+  clearInterval(kioskScreensaverHudTimer);
+  kioskScreensaverHudTimer = null;
+  clearInterval(kioskScreensaverClockTimer);
+  kioskScreensaverClockTimer = null;
+}
+
+function cleanupScreensaverStageMedia() {
+  const stage = document.getElementById("kiosk-screensaver-stage");
+  if (!stage) return;
+  stage.querySelectorAll("video").forEach(v => {
+    try { v.pause(); } catch (_) {}
+    v.removeAttribute("src");
+    try { v.load(); } catch (_) {}
+  });
+  stage.innerHTML = "";
+}
+
+function scheduleNextScreensaverSlide(delayMs) {
+  clearTimeout(kioskScreensaverSlideTimer);
+  const myToken = kioskScreensaverRenderToken;
+  kioskScreensaverSlideTimer = setTimeout(() => {
+    if (!kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+    const items = kioskScreensaverConfig.items || [];
+    if (items.length === 0) { hideKioskScreensaver(); return; }
+    kioskScreensaverIndex = (kioskScreensaverIndex + 1) % items.length;
+    renderCurrentScreensaverSlide();
+  }, Math.max(1500, delayMs));
+}
+
+function attachSlideAndSwap(stage, slideEl, myToken) {
+  if (!kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+  const oldSlides = [...stage.querySelectorAll(".ks-slide")];
+  stage.appendChild(slideEl);
+  requestAnimationFrame(() => {
+    if (!kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+    slideEl.classList.add("is-active");
+  });
+  setTimeout(() => {
+    oldSlides.forEach(old => {
+      old.querySelectorAll("video").forEach(v => {
+        try { v.pause(); } catch (_) {}
+        v.removeAttribute("src");
+        try { v.load(); } catch (_) {}
+      });
+      old.remove();
+    });
+  }, 900);
+}
+
+function renderCurrentScreensaverSlide() {
+  if (!kioskScreensaverActive) return;
+  const stage = document.getElementById("kiosk-screensaver-stage");
+  const items = kioskScreensaverConfig.items || [];
+  if (!stage || items.length === 0) {
+    hideKioskScreensaver();
+    return;
+  }
+  clearTimeout(kioskScreensaverSlideTimer);
+  kioskScreensaverRenderToken++;
+  const myToken = kioskScreensaverRenderToken;
+  const idx = kioskScreensaverIndex % items.length;
+  const item = items[idx];
+
+  if (item.media_type === "video") {
+    const slide = document.createElement("div");
+    slide.className = "ks-slide is-video";
+    if (item.thumb_url) {
+      const bg = document.createElement("img");
+      bg.className = "ks-media-backdrop";
+      bg.alt = "";
+      bg.setAttribute("aria-hidden", "true");
+      bg.src = item.thumb_url;
+      slide.appendChild(bg);
+    }
+    const video = document.createElement("video");
+    video.className = "ks-media-main ks-media-video";
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("muted", "");
+    video.autoplay = true;
+    video.preload = "auto";
+    video.loop = items.length === 1 && !item.duration_sec;
+
+    const finishWithAdvance = () => {
+      if (!kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+      if (items.length === 1 && !item.duration_sec) return;
+      kioskScreensaverErrorStreak = 0;
+      kioskScreensaverIndex = (idx + 1) % items.length;
+      renderCurrentScreensaverSlide();
+    };
+    video.addEventListener("ended", finishWithAdvance, { once: true });
+    video.addEventListener("playing", () => { kioskScreensaverErrorStreak = 0; }, { once: true });
+    video.addEventListener("error", () => {
+      if (!kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+      kioskScreensaverErrorStreak++;
+      const retryMs = kioskScreensaverErrorStreak >= items.length ? 15000 : 1500;
+      scheduleNextScreensaverSlide(retryMs);
+    }, { once: true });
+
+    video.src = item.media_url;
+    slide.appendChild(video);
+    attachSlideAndSwap(stage, slide, myToken);
+    video.play().catch(() => {
+      if (!kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+      if (!video.loop) scheduleNextScreensaverSlide(4000);
+    });
+    if (item.duration_sec) {
+      scheduleNextScreensaverSlide(item.duration_sec * 1000);
+    } else if (!video.loop) {
+      scheduleNextScreensaverSlide(300 * 1000); // ended 이벤트 누락 대비 상한 워치독
+    }
+    return;
+  }
+
+  // 이미지 슬라이드: object-fit: contain + 흐린 배경 복사본 + 느린 Ken Burns 이동
+  const imgLoader = new Image();
+  let swapped = false;
+  const mountImageSlide = () => {
+    if (swapped || !kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+    swapped = true;
+    kioskScreensaverErrorStreak = 0;
+    const slide = document.createElement("div");
+    slide.className = `ks-slide is-image ks-kb-${idx % 4}`;
+    const bg = document.createElement("img");
+    bg.className = "ks-media-backdrop";
+    bg.alt = "";
+    bg.setAttribute("aria-hidden", "true");
+    bg.src = item.media_url;
+    const fg = document.createElement("img");
+    fg.className = "ks-media-main";
+    fg.alt = item.title || "";
+    fg.src = item.media_url;
+    slide.appendChild(bg);
+    slide.appendChild(fg);
+    attachSlideAndSwap(stage, slide, myToken);
+    const sec = Math.max(3, Number(item.duration_sec || kioskScreensaverConfig.slide_sec || 10));
+    scheduleNextScreensaverSlide(sec * 1000);
+  };
+  imgLoader.onload = mountImageSlide;
+  imgLoader.onerror = () => {
+    if (swapped || !kioskScreensaverActive || myToken !== kioskScreensaverRenderToken) return;
+    swapped = true;
+    kioskScreensaverErrorStreak++;
+    const retryMs = kioskScreensaverErrorStreak >= items.length ? 15000 : 1500;
+    scheduleNextScreensaverSlide(retryMs);
+  };
+  imgLoader.src = item.media_url;
+  if (imgLoader.complete && imgLoader.naturalWidth > 0) mountImageSlide();
+}
+
+function showKioskScreensaver(opts = {}) {
+  const overlay = document.getElementById("kiosk-screensaver-overlay");
+  if (!overlay) return;
+  const items = kioskScreensaverConfig.items || [];
+  if (items.length === 0) {
+    if (opts.force) appendDebugLog("[월페이퍼] 재생할 콘텐츠가 없어 켜지 않았습니다.", "WARN");
+    return;
+  }
+  if (kioskScreenOff) {
+    if (!opts.force) return;
+    wakeKioskScreen();
+  }
+  if (kioskScreensaverActive) return;
+  if (!opts.force && (!kioskScreensaverConfig.enabled || !kioskServerOnline)) return;
+
+  if (overlay.parentElement !== document.body) document.body.appendChild(overlay);
+  clearTimeout(kioskScreensaverWakeTimer);
+  kioskScreensaverWakeTimer = null;
+  kioskScreensaverActive = true;
+  kioskScreensaverErrorStreak = 0;
+
+  // 장바구니에 오래 남은 미결제 수량은 대기 복귀 시 기본 메뉴 상태로 정리한다.
+  if (Object.keys(cart).length > 0 || currentDefaultProductId) resetCart();
+
+  // QR 카메라는 끄되(keepReaderPaused: false) USB/내장 NFC 리더는 살려 두어 월페이퍼 중 카드 태깅을 받는다.
+  if (!kioskTestMode && (isCameraScanning || isQrStartPending())) {
+    stopCameraScanner({ keepReaderPaused: false, reason: "월페이퍼" });
+    qrSuspendedForScreensaver = true;
+  }
+
+  overlay.classList.remove("is-waking");
+  overlay.style.display = "block";
+  updateScreensaverHudClock();
+  kioskScreensaverClockTimer = setInterval(updateScreensaverHudClock, 15000);
+  kioskScreensaverHudTimer = setInterval(shiftScreensaverHudPosition, 90000);
+  renderCurrentScreensaverSlide();
+  reportKioskRemoteState(false);
+  appendDebugLog("[월페이퍼] 시작", "INFO");
+}
+
+function hideKioskScreensaver(opts = {}) {
+  const overlay = document.getElementById("kiosk-screensaver-overlay");
+  kioskScreensaverRenderToken++;
+  clearScreensaverTimers();
+
+  if (kioskScreensaverActive) {
+    kioskScreensaverActive = false;
+    cleanupScreensaverStageMedia();
+    if (overlay) {
+      if (opts.instant) {
+        clearTimeout(kioskScreensaverWakeTimer);
+        overlay.classList.remove("is-waking");
+        overlay.style.display = "none";
+      } else {
+        // 깨우는 터치가 아래 메뉴 카드를 누르지 않게 0.4초 동안 투명 덮개로 삼킨다.
+        overlay.classList.add("is-waking");
+        clearTimeout(kioskScreensaverWakeTimer);
+        kioskScreensaverWakeTimer = setTimeout(() => {
+          if (kioskScreensaverActive) return;
+          overlay.style.display = "none";
+          overlay.classList.remove("is-waking");
+        }, 400);
+      }
+    }
+    appendDebugLog("[월페이퍼] 해제", "INFO");
+  } else if (overlay && opts.instant) {
+    overlay.classList.remove("is-waking");
+    overlay.style.display = "none";
+  }
+
+  if (qrSuspendedForScreensaver) {
+    qrSuspendedForScreensaver = false;
+    if (opts.transferQrSuspendToScreenOff) {
+      qrSuspendedForScreenOff = true;
+    } else if (!opts.skipQrResume) {
+      if (document.hidden) {
+        qrSuspendedForHidden = true;
+      } else if (!kioskScreenOff) {
+        startCameraScanner(true).then(() => {
+          if (!isCameraScanning && !isQrStartPending()) reenableReaderAfterCamera();
+        });
+      }
+    }
+  }
+  reportKioskRemoteState(false);
+}
+
+function onKioskScreensaverTouch(e) {
+  if (e) { e.preventDefault(); e.stopPropagation(); }
+  hideKioskScreensaver();
+  markKioskActivity();
+}
+
+function evaluateKioskIdleAndNightSchedule() {
+  if (!kioskRegistered) return;
+
+  const curKstDate = getKstTimeParts().dateStr;
+  if (lastScreensaverKstDate && curKstDate !== lastScreensaverKstDate) {
+    loadKioskScreensaverConfig();
+  }
+
+  // 아침 종료 시각 도래 시, 야간 자동으로 꺼졌던 화면만 자동으로 다시 켠다(수동 화면 끄기는 유지).
+  if (kioskScreenOff && kioskScreenOffSource === "night" && !isWithinKioskNightWindow(kioskScreensaverConfig)) {
+    wakeKioskScreen();
+    return;
+  }
+  if (kioskScreenOff) return;
+  if (document.hidden || kioskTestMode) return;
+  if (!isKioskIdleForScreensaver()) {
+    markKioskActivity();
+    return;
+  }
+
+  const idleMs = Math.max(15, Number(kioskScreensaverConfig.idle_sec) || 180) * 1000;
+  if (Date.now() - kioskScreensaverLastTouchMs < idleMs) return;
+
+  if (isWithinKioskNightWindow(kioskScreensaverConfig)) {
+    if (Object.keys(cart).length > 0 || currentDefaultProductId) resetCart();
+    turnOffKioskScreen({ source: "night" });
+    return;
+  }
+
+  if (!kioskScreensaverActive && kioskServerOnline && kioskScreensaverConfig.enabled && (kioskScreensaverConfig.items || []).length > 0) {
+    showKioskScreensaver();
+  }
+}
+
+function initKioskScreensaver() {
+  if (kioskScreensaverCheckTimer) return;
+  markKioskActivity();
+  const onUserAction = () => markKioskActivity();
+  document.addEventListener("pointerdown", onUserAction, { passive: true });
+  document.addEventListener("touchstart", onUserAction, { passive: true });
+  document.addEventListener("change", onUserAction, { passive: true });
+  window.addEventListener("keydown", () => {
+    if (!kioskScreensaverActive && !kioskScreenOff) markKioskActivity();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !kioskScreensaverActive && !kioskScreenOff) markKioskActivity();
+  });
+  kioskScreensaverCheckTimer = setInterval(evaluateKioskIdleAndNightSchedule, 5000);
 }
 
 // 설정 진입 PIN 화면 숫자 키패드(#redesign) - 위 등록 화면 키패드(initKioskRegisterPinKeypad)와

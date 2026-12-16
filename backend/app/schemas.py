@@ -121,6 +121,13 @@ class KioskDeviceResponse(BaseModel):
     default_product_id: Optional[int] = None
     default_quantity: Optional[int] = 1
     allow_camera_reader_concurrent: Optional[bool] = False
+    screensaver_enabled: bool = False
+    screensaver_idle_sec: int = 180
+    screensaver_slide_sec: int = 10
+    screensaver_item_ids: Optional[List[int]] = None
+    night_off_enabled: bool = False
+    night_off_start: str = "22:00"
+    night_off_end: str = "07:00"
     updated_at: UTCDatetime
 
     class Config:
@@ -162,6 +169,13 @@ class AdminKioskResponse(BaseModel):
     battery_charging: Optional[bool] = None
     battery_updated_at: Optional[UTCDatetime] = None
     remote_host: Optional[str] = None
+    screensaver_enabled: bool = False
+    screensaver_idle_sec: int = 180
+    screensaver_slide_sec: int = 10
+    screensaver_item_ids: Optional[List[int]] = None
+    night_off_enabled: bool = False
+    night_off_start: str = "22:00"
+    night_off_end: str = "07:00"
     sales: KioskSalesSummary
 
 class AdminKioskStatus(BaseModel):
@@ -199,6 +213,56 @@ class KioskUpdateRequest(BaseModel):
     default_quantity: Optional[int] = None
     admin_auth_mode: Optional[str] = None  # "pin" | "account"
     remote_host: Optional[str] = None  # Tailscale IP, ""이면 지움
+    screensaver_enabled: Optional[bool] = None
+    screensaver_idle_sec: Optional[int] = None
+    screensaver_slide_sec: Optional[int] = None
+    screensaver_item_ids: Optional[List[int]] = None  # 명시적 None 전달 시 전체 활성 항목 사용
+    night_off_enabled: Optional[bool] = None
+    night_off_start: Optional[str] = None
+    night_off_end: Optional[str] = None
+
+
+class ScreensaverItemResponse(BaseModel):
+    id: int
+    title: str
+    media_type: str
+    file_name: str
+    media_url: str
+    thumb_url: Optional[str] = None
+    mime_type: str
+    file_size: int
+    duration_sec: Optional[int] = None
+    sort_order: Optional[int] = None
+    is_active: bool = True
+    starts_at: Optional[str] = None
+    ends_at: Optional[str] = None
+    created_at: UTCDatetime
+    updated_at: UTCDatetime
+
+    class Config:
+        from_attributes = True
+
+
+class ScreensaverItemUpdate(BaseModel):
+    title: Optional[str] = None
+    duration_sec: Optional[int] = None
+    is_active: Optional[bool] = None
+    starts_at: Optional[str] = None
+    ends_at: Optional[str] = None
+
+
+class ScreensaverOrderRequest(BaseModel):
+    item_ids: List[int]
+
+
+class KioskScreensaverConfigResponse(BaseModel):
+    enabled: bool = False
+    idle_sec: int = 180
+    slide_sec: int = 10
+    night_off_enabled: bool = False
+    night_off_start: str = "22:00"
+    night_off_end: str = "07:00"
+    items: List[ScreensaverItemResponse] = []
 
 class NFCCardUpsert(BaseModel):
     """카드 등록/교체 공용 스키마. 이미 해당 회원의 같은 타입 카드가 있으면 교체된다."""
