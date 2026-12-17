@@ -695,6 +695,43 @@ def resubscribe_push(req: schemas.PushResubscribe, db: Session = Depends(get_db)
     db.commit()
     return {"success": True}
 
+@app.post("/api/push/fcm-token")
+def register_fcm_token(
+    req: schemas.FcmTokenRegister,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(require_user_auth),
+):
+    """Play 회원 앱(WebView라 Web Push 불가)이 로그인 상태에서 FCM 등록 토큰을 올린다(2026-12-18).
+    토큰(기기)별 1행 - 이미 있으면 지금 로그인한 회원으로 옮긴다. 웹/PWA 회원은 이 API를 쓰지 않는다."""
+    now = datetime.datetime.utcnow()
+    platform = (req.platform or "android")[:20]
+    existing = db.query(models.FcmToken).filter(models.FcmToken.token == req.token).first()
+    if existing:
+        existing.user_id = user.id
+        existing.platform = platform
+        existing.updated_at = now
+    else:
+        db.add(models.FcmToken(user_id=user.id, token=req.token, platform=platform, created_at=now, updated_at=now))
+    try:
+        db.commit()
+    except IntegrityError:
+        # 같은 토큰이 동시에 두 번 들어온 경우 - 이미 다른 요청이 넣었으니 회원만 맞춰 준다.
+        db.rollback()
+        row = db.query(models.FcmToken).filter(models.FcmToken.token == req.token).first()
+        if row:
+            row.user_id = user.id
+            row.updated_at = now
+            db.commit()
+    return {"success": True}
+
+@app.delete("/api/push/fcm-token")
+def delete_fcm_token(req: schemas.FcmTokenDelete, db: Session = Depends(get_db)):
+    """로그아웃한 Play 회원 앱이 자기 기기 토큰을 지운다. 세션이 이미 없어 인증 대신 토큰(추측 불가능한
+    긴 문자열)을 아는 것을 소유 증명으로 삼는다(/api/push/resubscribe와 같은 방식). 없으면 그냥 성공."""
+    db.query(models.FcmToken).filter(models.FcmToken.token == req.token).delete()
+    db.commit()
+    return {"success": True}
+
 @app.post("/api/admin/push/subscribe")
 def subscribe_admin_push(
     req: schemas.PushSubscriptionCreate,

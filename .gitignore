@@ -10,3 +10,6 @@ frontend/guide-video/
 
 # 월페이퍼 업로드 미디어 (실데이터 - git 추적 제외)
 backend/data/screensaver/
+
+# 서버 비밀 파일(FCM 서비스 계정 키 등, 운영 서버 ~/somangpay/secrets/) - 절대 커밋 금지
+secrets/
