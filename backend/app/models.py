@@ -282,6 +282,19 @@ class PushSubscription(Base):
     audience = Column(String(10), default="user", nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
+class FcmToken(Base):
+    """회원 앱(Google Play, WebView 기반) 기기의 FCM 등록 토큰 - 2026-12-18 추가. WebView는 Web Push를 받지
+    못해 Play 앱은 FCM으로 받는다(services/fcm.py). 기기(토큰)별 1행 - 같은 폰에서 다른 회원이 로그인하면
+    그 회원으로 옮겨진다. 새 테이블이라 기존 테이블·데이터에는 영향이 없다(create_all이 서버 시작 시 만든다)."""
+    __tablename__ = "fcm_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    token = Column(Text, unique=True, nullable=False)
+    platform = Column(String(20), default="android", nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
 class PaymentLineItem(Base):
     """결제 1건에 포함된 메뉴별 상세 - 메뉴별/키오스크별 매출 집계용 (product_details는 텍스트 요약이라 집계 불가).
     이 테이블 도입 이전 결제 건에는 라인아이템이 없으므로, 집계는 이후 결제부터만 반영된다."""

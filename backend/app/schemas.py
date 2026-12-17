@@ -400,6 +400,16 @@ class PushSubscriptionCreate(BaseModel):
 class PushSubscriptionDelete(BaseModel):
     endpoint: str
 
+class FcmTokenRegister(BaseModel):
+    # Play 회원 앱이 로그인 상태에서 보내는 FCM 등록 토큰(2026-12-18).
+    token: str = Field(..., min_length=10, max_length=4096)
+    platform: Optional[str] = "android"
+
+class FcmTokenDelete(BaseModel):
+    # 로그아웃 감지 시 앱이 보낸다 - 세션이 이미 없으므로 토큰 자체를 아는 것을 소유 증명으로 삼는다
+    # (/api/push/resubscribe와 같은 방식).
+    token: str = Field(..., min_length=10, max_length=4096)
+
 class PushResubscribe(BaseModel):
     # 서비스워커가 pushsubscriptionchange/주기적 갱신 시 로그인 세션 없이(앱이 꺼져있어도) 호출
     # 하므로 Bearer 토큰이 없다 - old_endpoint를 아는 것 자체를 소유 증명으로 삼는다.

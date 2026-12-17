@@ -6,6 +6,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app import models
+from app.services import fcm
 
 VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY")
 VAPID_CLAIMS_EMAIL = os.getenv("VAPID_CLAIMS_EMAIL", "mailto:admin@somangpay.local")
@@ -59,6 +60,12 @@ def send_push_to_user(db: Session, user_id: int, title: str, body: str, url: str
         models.PushSubscription.audience == "user",
     ).all()
     _dispatch(db, subs, title, body, url)
+    # Play 회원 앱(WebView라 Web Push를 못 받음)은 FCM으로도 보낸다 - 2026-12-18. 키 파일이 없거나
+    # 실패해도 위 VAPID 발송과 호출부에는 영향이 없도록 여기서 모두 삼킨다(services/fcm.py).
+    try:
+        fcm.send_to_user(db, user_id, title, body, url)
+    except Exception as e:
+        print(f"FCM dispatch error (user id={user_id}): {e}")
 
 
 def send_push_to_admins(
