@@ -4,9 +4,11 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        // compileSdk 35(Android 15)를 쓰려면 AGP 8.6.0+ 필요. 8.6.0은 Gradle 8.7+와
-        // JDK 17을 요구한다(gradle-wrapper.properties / CI setup-java 참고).
-        classpath 'com.android.tools.build:gradle:8.6.0'
+        // play-store 브랜치(2026-12-18): 회원 앱 Play 게시에 targetSdk 36(Android 16)이 필요해
+        // compileSdk 36을 지원하는 AGP 8.13.2로 올림. Gradle 8.13+와 JDK 17을 요구한다
+        // (gradle-wrapper.properties / CI setup-java 참고). 빌드 도구만 바뀌고 키오스크·관리자
+        // 앱의 targetSdk(35)와 동작은 그대로다.
+        classpath 'com.android.tools.build:gradle:8.13.2'
     }
 }
 

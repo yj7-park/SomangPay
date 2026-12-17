@@ -119,7 +119,8 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         }
 
         webView = new WebView(this);
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT) {
+        // 원격 디버깅: 키오스크·관리자는 기존대로 켜고, 회원(Play) 빌드는 debug에서만 켠다(FlavorHooks).
+        if (FlavorHooks.WEB_CONTENTS_DEBUGGING || BuildConfig.DEBUG) {
             WebView.setWebContentsDebuggingEnabled(true);
         }
 
@@ -197,11 +198,16 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         // 수 있어 몇 초 지연 후 자동 체크(수동 트리거 아님)를 1회 수행한다. 업데이트 발견 시 콜백은
         // window.onUpdateAvailable로 전달되고, "자동 업데이트" 설정이 켜져 있으면 UpdateManager가
         // 이어서 바로 다운로드까지 진행한다(설정 꺼짐이 기본값 - 웹 UI의 업데이트 아이콘을 눌러야 진행).
+        // 회원(Google Play) 빌드는 SELF_UPDATE_ENABLED=false - Play 정책상 Play 말고 다른 경로로 스스로
+        // 업데이트하면 안 돼서 자동 체크를 하지 않는다(키오스크·관리자는 true로 기존과 같다, FlavorHooks).
         updateManager = new UpdateManager(this, webView, mainHandler);
-        mainHandler.postDelayed(() -> updateManager.checkForUpdate(false), 3000);
+        if (FlavorHooks.SELF_UPDATE_ENABLED) {
+            mainHandler.postDelayed(() -> updateManager.checkForUpdate(false), 3000);
+        }
 
-        // 2. 런타임 기기 카메라(CAMERA) 권한 체크 및 팝업 요청
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+        // 2. 런타임 기기 카메라(CAMERA) 권한 체크 및 팝업 요청 - 회원(Play) 빌드는 QR을 보여 주기만 하고
+        // 찍지 않아 묻지 않는다(REQUEST_CAMERA_ON_START, 키오스크·관리자는 true로 기존과 같다).
+        if (FlavorHooks.REQUEST_CAMERA_ON_START && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
             if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 102);
             }
@@ -256,6 +262,10 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         // JS가 로드/로그인 전이라 바로 evaluateJavascript로 못 밀어준다. admin.js가 로그인
         // 완료 시점에 consumePendingDeepLink()로 가져가도록 값만 쥐고 있는다.
         applyDeepLinkFromIntent(getIntent());
+
+        // 플레이버별 추가 초기화 - 키오스크·관리자는 빈 메서드(src/sideload/java), 회원(Play)은
+        // API 36 화면 여백, 알림 채널, FCM 등록(src/user/java).
+        FlavorHooks.onCreate(this);
 
         Log.d(TAG, "Native App Initialized with URL: " + AppConfig.TARGET_URL);
     }
@@ -334,6 +344,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         if (BuildConfig.SMS_DETECT_ENABLED) notifySmsSenderStatusChanged();
         // 발송이 켜진 기기라면 앱을 열 때마다 서비스를 다시 깨운다(시스템이 죽였을 수도 있음).
         if (BuildConfig.SMS_DETECT_ENABLED) AdminAlertService.start(this);
+        FlavorHooks.onResume(this);
     }
 
     @Override
@@ -348,7 +359,13 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         }
         activityResumed = false;
         cardReaderManager.onPause();
+        FlavorHooks.onPause(this);
     }
+
+    // FlavorHooks(플레이버별 소스 세트)가 쓰는 접근자 - 같은 패키지 안에서만 쓴다.
+    WebView getWebViewForHooks() { return webView; }
+    FrameLayout getRootLayoutForHooks() { return rootLayout; }
+    Handler getMainHandlerForHooks() { return mainHandler; }
 
     @Override
     protected void onDestroy() {
@@ -648,10 +665,19 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
     }
 
     void checkForUpdate() {
+        // 회원(Play) 빌드는 업데이트를 Play 스토어가 맡는다 - 업데이트 위젯을 누르면 스토어를 연다.
+        if (!FlavorHooks.SELF_UPDATE_ENABLED) {
+            FlavorHooks.openStoreListing(this);
+            return;
+        }
         updateManager.checkForUpdate(true);
     }
 
     void startUpdateDownload() {
+        if (!FlavorHooks.SELF_UPDATE_ENABLED) {
+            FlavorHooks.openStoreListing(this);
+            return;
+        }
         updateManager.startUpdateDownload();
     }
 
@@ -660,6 +686,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
     }
 
     void setAutoUpdateEnabled(boolean enabled) {
+        if (!FlavorHooks.SELF_UPDATE_ENABLED) return;
         updateManager.setAutoUpdateEnabled(enabled);
     }
 
@@ -864,8 +891,9 @@ class KioskWebViewClient extends android.webkit.WebViewClient {
 
     @Override
     public void onReceivedSslError(android.webkit.WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
-        // 사설 SSL 인증서(Self-Signed Certificate) 오류 무시하고 https 접속 진행
-        handler.proceed();
+        // 플레이버별 처리(FlavorHooks). 키오스크·관리자는 기존대로 사설 SSL 인증서(Self-Signed Certificate)
+        // 오류를 무시하고 https 접속을 진행하고, 회원(Play) 빌드는 접속을 취소한다(무조건 통과는 Play 심사 거절 사유).
+        FlavorHooks.onReceivedSslError(handler);
     }
 
     // WebView.loadUrl()의 추가 헤더는 최초 진입 페이지 요청에만 적용되고 그 페이지가
