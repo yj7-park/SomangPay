@@ -17,12 +17,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -272,47 +266,12 @@ class UpdateManager {
         }
     }
 
-    // 키오스크(https) 플레이버는 자체서명 인증서를 쓰고, WebView 쪽은 이미
-    // KioskWebViewClient.onReceivedSslError()에서 무조건 proceed()하는 동일한 신뢰 모델을 쓰고
-    // 있다(자체서명이라 검증을 강화해도 실질 보안 이득이 없다는 기존 결정 - build.gradle admin
-    // 플레이버 주석 참고). DownloadManager/기본 HttpsURLConnection은 이 우회를 타지 않아 그대로
-    // 쓰면 인증서 검증 실패로 업데이트 체크/다운로드가 막히므로, 이 클래스가 여는 연결에 한해
-    // JVM 전역이 아닌 개별 인스턴스 단위로 동일한 신뢰 우회를 적용한다.
+    // 이 클래스가 여는 연결의 인증서 처리는 플레이버별 FlavorHooks가 정한다(play-store 브랜치에서 옮김).
+    // 키오스크·관리자(src/sideload/java)는 예전과 똑같이 자체서명 인증서를 허용하고, 회원(Play) 빌드는
+    // 기본 검증을 그대로 쓴다(회원 빌드는 애초에 자체 업데이트를 하지 않는다).
     private static HttpURLConnection openConnection(URL url) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        if (connection instanceof HttpsURLConnection) {
-            HttpsURLConnection https = (HttpsURLConnection) connection;
-            https.setSSLSocketFactory(trustAllSslContext().getSocketFactory());
-            https.setHostnameVerifier((hostname, session) -> true);
-        }
+        FlavorHooks.configureUpdateConnection(connection);
         return connection;
-    }
-
-    private static volatile SSLContext trustAllSslContextInstance;
-
-    private static SSLContext trustAllSslContext() throws IOException {
-        if (trustAllSslContextInstance != null) return trustAllSslContextInstance;
-        try {
-            TrustManager[] trustAll = new TrustManager[]{new X509TrustManager() {
-                @Override
-                public void checkClientTrusted(X509Certificate[] chain, String authType) {
-                }
-
-                @Override
-                public void checkServerTrusted(X509Certificate[] chain, String authType) {
-                }
-
-                @Override
-                public X509Certificate[] getAcceptedIssuers() {
-                    return new X509Certificate[0];
-                }
-            }};
-            SSLContext context = SSLContext.getInstance("TLS");
-            context.init(null, trustAll, new SecureRandom());
-            trustAllSslContextInstance = context;
-            return context;
-        } catch (Exception e) {
-            throw new IOException("SSLContext 초기화 실패: " + e.getMessage());
-        }
     }
 }

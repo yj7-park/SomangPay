@@ -9,3 +9,6 @@ app/build/
 # 릴리스 서명 키 - 항상 GitHub Secrets로만 주입, 저장소에 커밋 금지
 *.keystore
 *.jks
+
+# Firebase 앱 설정(회원 앱 FCM) - CI가 GOOGLE_SERVICES_JSON_BASE64 시크릿에서 풀어 둔다(커밋 금지)
+google-services.json

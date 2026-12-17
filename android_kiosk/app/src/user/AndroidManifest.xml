@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 회원 플레이버 전용 매니페스트 조각 - main(세 앱 공용) 매니페스트에 병합된다(2026-12-18, play-store 브랜치).
+     회원 앱은 Google Play에 올리므로, main에서 물려받는 관리자·키오스크 전용 권한과 컴포넌트를 회원 앱에서만 뺀다.
+     그대로 두면 Play 심사에서 막힌다. 키오스크·관리자 APK의 매니페스트는 이 파일과 무관해 그대로다.
+     - 문자 수신/발송: Play의 SMS 권한 정책(기본 문자 앱만 허용). 회원 앱은 입금 문자 감지를 쓰지 않는다.
+     - REQUEST_INSTALL_PACKAGES + FileProvider: Play 앱은 Play 업데이트 말고는 스스로 업데이트할 수 없다
+       (FlavorHooks.SELF_UPDATE_ENABLED=false, 업데이트 위젯은 Play 스토어를 연다).
+     - 포그라운드 서비스(specialUse)/배터리 최적화 예외: 관리자 알림·문자 발송용.
+       (WAKE_LOCK은 Firebase 메시징 라이브러리도 쓰는 일반 권한이라 남긴다.)
+     - CAMERA: 회원 앱은 QR을 보여 주기만 하고 찍지 않는다(zxing 라이브러리가 넣는 것도 함께 지운다).
+     NFC/INTERNET/POST_NOTIFICATIONS는 남긴다(앱 푸시, 이후 휴대폰 태깅 결제). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.RECEIVE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SEND_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+
+    <!-- http 평문 접속 차단: 회원 앱은 https(운영·dev 모두 정식 인증서)로만 붙는다.
+         allowBackup=false: 로그인 토큰이 든 WebView 저장소가 클라우드 백업으로 다른 기기에 복원되지 않게 한다. -->
+    <application
+        android:usesCleartextTraffic="false"
+        android:allowBackup="false"
+        tools:replace="android:usesCleartextTraffic,android:allowBackup">
+        <receiver android:name="com.somangpay.kiosk.SmsReceiver" tools:node="remove" />
+        <service android:name="com.somangpay.kiosk.BankNotificationListener" tools:node="remove" />
+        <service android:name="com.somangpay.kiosk.AdminAlertService" tools:node="remove" />
+        <provider android:name="androidx.core.content.FileProvider" tools:node="remove" />
+
+        <!-- FCM 앱 푸시(UserPush/UserPushService). 앱이 백그라운드일 때 시스템이 띄우는 알림의 채널·아이콘. -->
+        <service
+            android:name="com.somangpay.kiosk.UserPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="somangpay_user_push" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notify" />
+    </application>
+</manifest>

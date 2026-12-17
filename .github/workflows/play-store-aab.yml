@@ -1,0 +1,105 @@
+# 회원 앱(com.somangpay.user) Google Play 업로드용 AAB 빌드 - play-store 브랜치 전용(2026-12-18).
+#
+# 운영과 분리: 이 워크플로는 GitHub Release를 만들지 않고, main 브랜치·frontend/·version.json에
+# 아무것도 커밋하지 않는다. 결과물(AAB/APK)은 이 실행의 Artifacts로만 남는다 - Play Console에는
+# 사람이 직접 올린다. 운영 키오스크·관리자·사이드로드 회원 APK를 만드는 release-apk.yml(main 푸시
+# 전용)과도 무관하다.
+#
+# versionCode는 1000000 + 실행 번호로, main의 사이드로드 회원 APK(실행 번호 그대로)보다 항상 크다 -
+# 같은 서명 키라면 사이드로드 앱 위에 Play 버전이 업데이트로 설치된다.
+name: Play Store AAB (user)
+
+on:
+  push:
+    branches: [play-store]
+    paths:
+      - "android_kiosk/**"
+      - ".github/workflows/play-store-aab.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android SDK platform 36
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Cache/setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Decode release keystore and google-services.json
+        working-directory: android_kiosk
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/src/user/google-services.json
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 시크릿이 없어 FCM 없이 빌드합니다."
+          fi
+
+      # 키오스크·관리자 소스(src/sideload/java)가 이 브랜치에서도 컴파일되는지만 확인한다(APK는 만들지 않음).
+      - name: Compile check (kiosk/admin)
+        working-directory: android_kiosk
+        run: ./gradlew compileKioskReleaseJavaWithJavac compileAdminReleaseJavaWithJavac --console=plain
+
+      - name: Build user AAB + APK
+        working-directory: android_kiosk
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ github.workspace }}/android_kiosk/release.keystore
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          VC=$((1000000 + ${{ github.run_number }}))
+          ./gradlew bundleUserRelease assembleUserRelease \
+            -PappVersionCode=$VC -PappVersionName=2.0.${{ github.run_number }} --console=plain
+
+      - name: Remove decoded secrets
+        if: always()
+        working-directory: android_kiosk
+        run: rm -f release.keystore app/src/user/google-services.json
+
+      # Play 심사에서 막히는 권한이 회원 앱에 다시 섞여 들어오지 않았는지 확인한다.
+      - name: Check user app permissions
+        run: |
+          APK=android_kiosk/app/build/outputs/apk/user/release/app-user-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions "$APK" | tee perms.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" | grep -E "^package:|targetSdkVersion" || true
+          if grep -E "RECEIVE_SMS|SEND_SMS|REQUEST_INSTALL_PACKAGES|FOREGROUND_SERVICE|CAMERA" perms.txt; then
+            echo "::error::회원 앱에 Play 정책상 뺀 권한이 들어 있습니다."; exit 1
+          fi
+
+      - name: Upload AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: somangpay-user-aab-${{ github.run_number }}
+          path: android_kiosk/app/build/outputs/bundle/userRelease/app-user-release.aab
+          retention-days: 30
+
+      - name: Upload APK (기기 직접 설치 테스트용)
+        uses: actions/upload-artifact@v4
+        with:
+          name: somangpay-user-apk-${{ github.run_number }}
+          path: android_kiosk/app/build/outputs/apk/user/release/app-user-release.apk
+          retention-days: 30
