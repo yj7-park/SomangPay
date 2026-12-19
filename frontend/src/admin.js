@@ -4726,6 +4726,14 @@ function closeKioskRemote() {
     clearInterval(r.stateTimer);
     if (r.onResize) window.removeEventListener("resize", r.onResize);
     try { r.ws && r.ws.close(); } catch (e) {}
+    if (r.qrWasOn) {
+      setTimeout(() => {
+        adminFetch(`${API_BASE}/admin/kiosks/${r.kioskId}/command`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cmd: "qr" })
+        }).catch(() => {});
+      }, 800);
+    }
     try { r.decoder && r.decoder.state !== "closed" && r.decoder.close(); } catch (e) {}
     try { r.cam && r.cam.decoder && r.cam.decoder.state !== "closed" && r.cam.decoder.close(); } catch (e) {}
   }
@@ -4805,6 +4813,22 @@ async function openKioskRemote(kioskId) {
   loadKioskRemoteState();
   state.stateTimer = setInterval(loadKioskRemoteState, 1500);
 
+  // 키오스크 앱 QR 스캐너가 전면 카메라를 잡고 있으면 scrcpy 카메라가 CAMERA_IN_USE로 죽는다.
+  // 원격 접속 동안만 QR을 끄고(기존 qr 토글 명령 재사용), 닫을 때 원래대로 켠다.
+  try {
+    const stRes = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/remote-state`);
+    const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
+    if (stData.state && stData.state.qr) {
+      state.qrWasOn = true;
+      await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/command`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cmd: "qr" })
+      });
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  } catch (e) { /* QR 상태 확인 실패해도 화면 접속은 계속 */ }
+  if (state.closed) return;
+
   let session;
   try {
     const res = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/remote-session`, { method: "POST" });
@@ -4872,7 +4896,7 @@ async function openKioskRemote(kioskId) {
       else if (m.type === "camera_meta") { state.cam.width = m.width; state.cam.height = m.height; fitKioskRemote(); }
       else if (m.type === "camera_error") {
         const cs = document.getElementById("kiosk-remote-camera-status");
-        if (cs) cs.textContent = "카메라를 열지 못했어요";
+        if (cs) cs.textContent = m.text || "카메라를 열지 못했어요";
       }
       return;
     }

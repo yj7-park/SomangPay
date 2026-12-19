@@ -255,6 +255,7 @@ class Session:
         self.cam_video = None
         self.cam_port = None
         self.cam_task = None
+        self.cam_log_tail = []
         self.want_camera = False
         self.closed = asyncio.Event()
 
@@ -340,11 +341,15 @@ class Session:
             data = await r.readexactly(size)
             await self.ws.send((tag + hdr + data) if self.want_camera else (hdr + data))
 
-    async def start_camera(self):
+    async def start_camera(self, notify_error=True):
         # 두 번째 scrcpy-server를 카메라 소스로 띄운다. 실패하면 camera_error만 보내고 화면은 유지.
         if CAMERA_FACING not in ("front", "back"):
             return
         try:
+            # 화면 서버(cleanup=true)가 jar를 지웠을 수 있어 카메라용으로 다시 전송한다.
+            code, out = await run("adb", "-s", self.serial, "push", SERVER_JAR, DEVICE_JAR, timeout=30)
+            if code != 0:
+                raise RuntimeError(f"카메라 scrcpy 서버 전송 실패: {out[-200:]}")
             scid = secrets.randbits(31)
             name = f"scrcpy_{scid:08x}"
             self.cam_port = _free_port()
@@ -354,8 +359,8 @@ class Session:
             self.cam_proc = await asyncio.create_subprocess_exec(
                 "adb", "-s", self.serial, "shell",
                 f"CLASSPATH={DEVICE_JAR}", "app_process", "/", "com.genymobile.scrcpy.Server", SERVER_VERSION,
-                f"scid={scid:08x}", "log_level=warn", "tunnel_forward=true", "audio=false", "control=false",
-                "video_source=camera", f"camera_facing={CAMERA_FACING}",
+                f"scid={scid:08x}", "log_level=info", "tunnel_forward=true", "audio=false", "control=false",
+                "video_source=camera", f"camera_facing={CAMERA_FACING}", "max_size=1280",
                 "video_bit_rate=1200000", "max_fps=24", "video_codec=h264",
                 "cleanup=true",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -382,11 +387,15 @@ class Session:
                                            "width": width, "height": height, "facing": CAMERA_FACING}))
             log.info("camera %s %s %dx%d", self.host, CAMERA_FACING, width, height)
         except Exception as e:
-            log.warning("camera %s error: %s", self.host, e)
-            try:
-                await self.ws.send(json.dumps({"type": "camera_error", "text": str(e)}, ensure_ascii=False))
-            except Exception:
-                pass
+            tail = " ".join(self.cam_log_tail)
+            if "CAMERA_IN_USE" in tail or "Higher-priority client" in tail:
+                e = RuntimeError("키오스크 앱이 카메라를 사용 중이에요(QR 스캐너).")
+            log.warning("camera %s error: %s | %s", self.host, e, tail[-300:])
+            if notify_error:
+                try:
+                    await self.ws.send(json.dumps({"type": "camera_error", "text": str(e)}, ensure_ascii=False))
+                except Exception:
+                    pass
 
     async def _log_cam_proc(self):
         try:
@@ -394,7 +403,9 @@ class Session:
                 line = await self.cam_proc.stdout.readline()
                 if not line:
                     break
-                log.info("[scrcpy-cam %s] %s", self.host, line.decode(errors="replace").rstrip())
+                text = line.decode(errors="replace").rstrip()
+                self.cam_log_tail = (self.cam_log_tail + [text])[-40:]
+                log.info("[scrcpy-cam %s] %s", self.host, text)
         except Exception:
             pass
 
@@ -480,7 +491,11 @@ async def handler(ws):
         await sess.start()
         # 카메라는 새 클라이언트가 접속권과 함께 camera:true를 보낼 때만 켠다(옛 클라이언트 프로토콜 호환).
         if sess.want_camera:
-            await sess.start_camera()
+            await sess.start_camera(notify_error=False)
+            if not sess.cam_video:
+                await asyncio.sleep(1.5)
+                sess.cam_log_tail = []
+                await sess.start_camera()
             sess.cam_task = asyncio.create_task(sess.pump_camera())
         tasks = [asyncio.create_task(sess.pump_video()), asyncio.create_task(sess.pump_input())]
         done, pending = await asyncio.wait(tasks[:2], timeout=MAX_SESSION_SECONDS, return_when=asyncio.FIRST_COMPLETED)
