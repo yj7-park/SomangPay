@@ -45,6 +45,16 @@ log = logging.getLogger("kiosk-remote")
 
 # Tailscale IP -> 로컬 포워더 포트(127.0.0.1:port -> SOCKS5 -> ip:5555). adb 시리얼이 바뀌지 않게 재사용한다.
 _forwarders: dict = {}
+# 외부 고정 포워더(kiosk-adb-tailscale.service)가 이미 제공하는 IP=포트. 여기 있으면 동적 포트를 새로 만들지 않고 재사용해
+# adb 기기 목록에 같은 태블릿이 중복으로 뜨지 않게 한다. 형식: "ip=port,ip=port" (KIOSK_REMOTE_FIXED_FORWARDERS로 변경 가능)
+FIXED_FORWARDERS = {}
+for _pair in os.environ.get(
+    "KIOSK_REMOTE_FIXED_FORWARDERS", "100.114.117.46=15556,100.74.251.29=15557"
+).split(","):
+    _pair = _pair.strip()
+    if "=" in _pair:
+        _ip, _port = _pair.split("=", 1)
+        FIXED_FORWARDERS[_ip.strip()] = int(_port)
 _sessions: dict = {}  # Tailscale IP -> Session
 _used_nonces: dict = {}
 
@@ -127,6 +137,8 @@ async def _pipe(r, w):
 
 
 async def ensure_forwarder(host: str) -> int:
+    if host in FIXED_FORWARDERS:
+        return FIXED_FORWARDERS[host]
     if host in _forwarders:
         return _forwarders[host]
 
