@@ -387,6 +387,7 @@ class Session:
                                            "width": width, "height": height, "facing": CAMERA_FACING}))
             log.info("camera %s %s %dx%d", self.host, CAMERA_FACING, width, height)
         except Exception as e:
+            await asyncio.sleep(0.6)  # 서버 스택트레이스가 로그에 도착할 시간
             tail = " ".join(self.cam_log_tail)
             if "CAMERA_IN_USE" in tail or "Higher-priority client" in tail:
                 e = RuntimeError("키오스크 앱이 카메라를 사용 중이에요(QR 스캐너).")
