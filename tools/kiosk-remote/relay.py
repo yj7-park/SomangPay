@@ -39,6 +39,9 @@ ALLOWED_ORIGINS = {o.strip() for o in os.environ.get(
     "https://somangpay.duckdns.org,https://pay.somangchurch.or.kr,https://dev-somangpay.duckdns.org",
 ).split(",") if o.strip()}
 MAX_SESSION_SECONDS = 30 * 60
+# 카메라 스트림(2026-12-19): 화면과 같은 WebSocket으로 1바이트 태그(0=화면,1=카메라)를 앞에 붙여 보낸다.
+# KIOSK_REMOTE_CAMERA=front|back|off (기본 front). 카메라가 실패해도 화면 세션은 계속된다.
+CAMERA_FACING = os.environ.get("KIOSK_REMOTE_CAMERA", "front").strip().lower()
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 
 log = logging.getLogger("kiosk-remote")
@@ -49,7 +52,7 @@ _forwarders: dict = {}
 # adb 기기 목록에 같은 태블릿이 중복으로 뜨지 않게 한다. 형식: "ip=port,ip=port" (KIOSK_REMOTE_FIXED_FORWARDERS로 변경 가능)
 FIXED_FORWARDERS = {}
 for _pair in os.environ.get(
-    "KIOSK_REMOTE_FIXED_FORWARDERS", "100.114.117.46=15556,100.74.251.29=15557"
+    "KIOSK_REMOTE_FIXED_FORWARDERS", "100.114.117.46=15556,100.74.251.29=15557,100.93.250.4=15558"
 ).split(","):
     _pair = _pair.strip()
     if "=" in _pair:
@@ -248,6 +251,11 @@ class Session:
         self.local_port = None
         self.video = None
         self.control_w = None
+        self.cam_proc = None
+        self.cam_video = None
+        self.cam_port = None
+        self.cam_task = None
+        self.want_camera = False
         self.closed = asyncio.Event()
 
     async def status(self, text: str):
@@ -324,13 +332,79 @@ class Session:
         except Exception:
             pass
 
-    async def pump_video(self):
-        r = self.video[0]
+    async def pump_video(self, tag=b"\x00", reader=None):
+        r = reader or self.video[0]
         while True:
             hdr = await r.readexactly(12)
             size = struct.unpack(">I", hdr[8:12])[0]
             data = await r.readexactly(size)
-            await self.ws.send(hdr + data)
+            await self.ws.send((tag + hdr + data) if self.want_camera else (hdr + data))
+
+    async def start_camera(self):
+        # 두 번째 scrcpy-server를 카메라 소스로 띄운다. 실패하면 camera_error만 보내고 화면은 유지.
+        if CAMERA_FACING not in ("front", "back"):
+            return
+        try:
+            scid = secrets.randbits(31)
+            name = f"scrcpy_{scid:08x}"
+            self.cam_port = _free_port()
+            code, out = await run("adb", "-s", self.serial, "forward", f"tcp:{self.cam_port}", f"localabstract:{name}")
+            if code != 0:
+                raise RuntimeError(f"카메라 adb forward 실패: {out[-200:]}")
+            self.cam_proc = await asyncio.create_subprocess_exec(
+                "adb", "-s", self.serial, "shell",
+                f"CLASSPATH={DEVICE_JAR}", "app_process", "/", "com.genymobile.scrcpy.Server", SERVER_VERSION,
+                f"scid={scid:08x}", "log_level=warn", "tunnel_forward=true", "audio=false", "control=false",
+                "video_source=camera", f"camera_facing={CAMERA_FACING}",
+                "video_bit_rate=1200000", "max_fps=24", "video_codec=h264",
+                "cleanup=true",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            )
+            asyncio.create_task(self._log_cam_proc())
+            deadline = time.time() + 12
+            while True:
+                try:
+                    r, w = await asyncio.open_connection("127.0.0.1", self.cam_port)
+                    b = await asyncio.wait_for(r.read(1), 2)
+                    if b:
+                        self.cam_video = (r, w)
+                        break
+                    w.close()
+                except Exception:
+                    pass
+                if time.time() > deadline or (self.cam_proc.returncode is not None):
+                    raise RuntimeError("카메라 전송 서버가 시작되지 않았어요.")
+                await asyncio.sleep(0.2)
+            cr = self.cam_video[0]
+            await asyncio.wait_for(cr.readexactly(64), 10)
+            codec, width, height = struct.unpack(">III", await asyncio.wait_for(cr.readexactly(12), 10))
+            await self.ws.send(json.dumps({"type": "camera_meta", "codec": codec,
+                                           "width": width, "height": height, "facing": CAMERA_FACING}))
+            log.info("camera %s %s %dx%d", self.host, CAMERA_FACING, width, height)
+        except Exception as e:
+            log.warning("camera %s error: %s", self.host, e)
+            try:
+                await self.ws.send(json.dumps({"type": "camera_error", "text": str(e)}, ensure_ascii=False))
+            except Exception:
+                pass
+
+    async def _log_cam_proc(self):
+        try:
+            while True:
+                line = await self.cam_proc.stdout.readline()
+                if not line:
+                    break
+                log.info("[scrcpy-cam %s] %s", self.host, line.decode(errors="replace").rstrip())
+        except Exception:
+            pass
+
+    async def pump_camera(self):
+        if not self.cam_video:
+            return
+        try:
+            await self.pump_video(b"\x01", self.cam_video[0])
+        except Exception:
+            pass  # 카메라가 끊겨도 화면 세션은 유지
 
     async def pump_input(self):
         async for raw in self.ws:
@@ -351,22 +425,26 @@ class Session:
         if self.closed.is_set():
             return
         self.closed.set()
-        for s in (self.video[1] if self.video else None, self.control_w):
+        for s in (self.video[1] if self.video else None, self.control_w,
+                  self.cam_video[1] if self.cam_video else None):
             try:
                 if s:
                     s.close()
             except Exception:
                 pass
-        if self.proc and self.proc.returncode is None:
-            try:
-                self.proc.kill()
-            except Exception:
-                pass
-        if self.serial and self.local_port:
-            try:
-                await run("adb", "-s", self.serial, "forward", "--remove", f"tcp:{self.local_port}", timeout=5)
-            except Exception:
-                pass
+        for proc in (self.proc, self.cam_proc):
+            if proc and proc.returncode is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if self.serial:
+            for port in (self.local_port, self.cam_port):
+                if port:
+                    try:
+                        await run("adb", "-s", self.serial, "forward", "--remove", f"tcp:{port}", timeout=5)
+                    except Exception:
+                        pass
         try:
             await self.ws.close()
         except Exception:
@@ -381,7 +459,9 @@ async def handler(ws):
         return
     try:
         first = await asyncio.wait_for(ws.recv(), 10)
-        ticket = verify_ticket(json.loads(first).get("ticket", ""))
+        first_msg = json.loads(first)
+        ticket = verify_ticket(first_msg.get("ticket", ""))
+        want_camera = bool(first_msg.get("camera"))
     except Exception:
         ticket = None
     if not ticket:
@@ -394,11 +474,19 @@ async def handler(ws):
         await old.status("다른 관리자가 원격 조작을 시작해서 끊었어요.")
         await old.close()
     sess = Session(ws, host, ticket)
+    sess.want_camera = want_camera
     _sessions[host] = sess
     try:
         await sess.start()
+        # 카메라는 새 클라이언트가 접속권과 함께 camera:true를 보낼 때만 켠다(옛 클라이언트 프로토콜 호환).
+        if sess.want_camera:
+            await sess.start_camera()
+            sess.cam_task = asyncio.create_task(sess.pump_camera())
         tasks = [asyncio.create_task(sess.pump_video()), asyncio.create_task(sess.pump_input())]
-        done, pending = await asyncio.wait(tasks, timeout=MAX_SESSION_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+        done, pending = await asyncio.wait(tasks[:2], timeout=MAX_SESSION_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+        pending = set(tasks) - done
+        if sess.cam_task:
+            pending.add(sess.cam_task)
         if not done:
             await sess.status("30분이 지나 원격 조작을 끝냈어요.")
         for t in pending:
