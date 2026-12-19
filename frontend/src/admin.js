@@ -4806,6 +4806,7 @@ async function openKioskRemote(kioskId) {
   const ctx = canvas.getContext("2d");
   const camCanvas = document.getElementById("kiosk-remote-camera-canvas");
   const camCtx = camCanvas.getContext("2d");
+  setupKioskCameraZoom(document.getElementById("kiosk-remote-camera-pane"), camCanvas);
   state.onResize = () => fitKioskRemote();
   window.addEventListener("resize", state.onResize);
   fitKioskRemote();
@@ -5012,6 +5013,82 @@ const KR_ICONS = {
   settings: KR_SVG('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>'),
   power: KR_SVG('<path d="M12 3v8"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/>'),
 };
+
+
+// 카메라 칸 확대: 핀치/휠 줌(1~4배), 확대 시 드래그 이동, 더블탭/더블클릭 리셋.
+// 카메라 캔버스 transform만 바꾸므로 화면 칸과 원격 조작 좌표에는 영향이 없다.
+function setupKioskCameraZoom(pane, canvas) {
+  if (!pane || !canvas) return;
+  let scale = 1, tx = 0, ty = 0;
+  const pointers = new Map();
+  let pinchDist = 0, pinchScale = 1, lastTap = 0, moved = false;
+  const clamp = () => {
+    scale = Math.min(4, Math.max(1, scale));
+    const maxX = Math.max(0, (canvas.clientWidth * scale - pane.clientWidth) / 2);
+    const maxY = Math.max(0, (canvas.clientHeight * scale - pane.clientHeight) / 2);
+    tx = Math.min(maxX, Math.max(-maxX, tx));
+    ty = Math.min(maxY, Math.max(-maxY, ty));
+    if (scale === 1) { tx = 0; ty = 0; }
+  };
+  const apply = () => {
+    clamp();
+    canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    pane.style.cursor = scale > 1 ? "grab" : "";
+  };
+  const zoomAt = (cx, cy, next) => {
+    const rect = pane.getBoundingClientRect();
+    const px = cx - rect.left - rect.width / 2;
+    const py = cy - rect.top - rect.height / 2;
+    const prev = scale;
+    scale = Math.min(4, Math.max(1, next));
+    if (prev > 0) { tx = px - (px - tx) * (scale / prev); ty = py - (py - ty) * (scale / prev); }
+    apply();
+  };
+  pane.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+  }, { passive: false });
+  pane.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    moved = false;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      pinchScale = scale;
+    }
+    pane.setPointerCapture(e.pointerId);
+  });
+  pane.addEventListener("pointermove", (e) => {
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinchScale * dist / pinchDist);
+    } else if (pointers.size === 1 && scale > 1) {
+      tx += dx; ty += dy; apply();
+    }
+  });
+  const release = (e) => {
+    const wasSingle = pointers.size === 1;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchDist = 0;
+    if (wasSingle && !moved && e.type === "pointerup") {
+      const now = Date.now();
+      if (now - lastTap < 350) {
+        if (scale > 1) { scale = 1; tx = 0; ty = 0; apply(); }
+        else zoomAt(e.clientX, e.clientY, 2);
+        lastTap = 0;
+      } else lastTap = now;
+    }
+  };
+  pane.addEventListener("pointerup", release);
+  pane.addEventListener("pointercancel", release);
+  pane.addEventListener("dblclick", (e) => e.preventDefault());
+}
 
 // 영상 + 내비게이션 바를 화면에 맞춘다(비율 유지, 내비게이션 바는 영상 폭 그대로 바로 아래).
 function fitKioskRemote() {

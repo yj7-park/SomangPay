@@ -4823,6 +4823,8 @@ body.kiosk-remote-open { overflow: hidden; }
 .kiosk-remote-pane-label { position: absolute; left: 0.6rem; top: 0.45rem; z-index: 2; font-size: 0.75rem; font-weight: 700;
   background: rgba(0,0,0,0.55); padding: 0.15rem 0.5rem; border-radius: 8px; color: #ddd; }
 .kiosk-remote-camera-pane .kiosk-remote-canvas { border-radius: 8px; box-shadow: 0 0 0 1px rgba(255,255,255,0.08); }
+.kiosk-remote-camera-pane { touch-action: none; }
+.kiosk-remote-camera-pane .kiosk-remote-canvas { transform-origin: center center; will-change: transform; }
 .kiosk-remote-camera-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); color: #aaa; font-size: 0.85rem; }
 .kiosk-remote-device { display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,0.08); }
 .kiosk-remote-canvas { display: block; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; }
