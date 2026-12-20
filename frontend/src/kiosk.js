@@ -1662,6 +1662,19 @@ function addRecentPayment(data) {
   renderRecentPaymentsUI();
 }
 
+// 최근 결제 목록은 화면에 늘 떠 있어 이름 가운데를 별로 가린다(박용준 → 박*준, 남궁민수 → 남**수,
+// 두 글자는 김*). 동명이인 꼬리(이지원B)는 남긴다.
+function maskKioskName(name) {
+  const s = String(name || "");
+  const m = s.match(/^(.*[가-힣])([A-Z])$/);
+  const base = m ? m[1] : s;
+  const tail = m ? m[2] : "";
+  const ch = Array.from(base);
+  if (ch.length <= 1 || s === "회원") return s;
+  if (ch.length === 2) return ch[0] + "*" + tail;
+  return ch[0] + "*".repeat(ch.length - 2) + ch[ch.length - 1] + tail;
+}
+
 function renderRecentPaymentsUI() {
   const list = document.getElementById("recent-payments-list");
   if (!list) return;
@@ -1681,7 +1694,7 @@ function renderRecentPaymentsUI() {
     return `<div class="recent-payment-row" style="display: flex; justify-content: space-between; align-items: center; padding: 0.2rem 0.4rem; background: ${i === 0 ? 'rgba(16,185,129,0.12)' : 'var(--surface-1)'}; border-radius: 6px; border-left: 3px solid ${i === 0 ? '#10b981' : 'var(--border-glass)'}; font-size: 0.74rem;">
       <div style="display: flex; align-items: center; gap: 0.3rem;">
         <span class="recent-payment-time" style="color: var(--text-muted); font-family: monospace; font-size: 0.68rem; white-space: pre;">${timeText}</span>
-        <strong class="recent-payment-name" style="color: var(--text-main);">${p.userName}</strong>
+        <strong class="recent-payment-name" style="color: var(--text-main);">${maskKioskName(p.userName)}</strong>
         <span class="recent-payment-badge" style="background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeColor}; border-radius: 4px; padding: 0 0.25rem; font-size: 0.65rem; font-weight: bold;">${p.userType}</span>
       </div>
       <div class="recent-payment-amount" style="color: var(--accent-emerald); font-weight: 700; font-size: 0.78rem;">${p.amount.toLocaleString()}원</div>
