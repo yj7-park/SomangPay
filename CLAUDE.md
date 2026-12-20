@@ -446,6 +446,9 @@
   (NFC·QR 배지, 새로고침, 화면 고정 자물쇠, 설정, 화면 끄기 - 꺼져 있으면 "화면 켜기")은 adb가 아니라 `POST /api/admin/kiosks/{id}/command {cmd}` → WS
   `{type:"command"}` → kiosk.js `runKioskRemoteCommand`(앱바 버튼과 같은 함수). 버튼 모양은 kiosk.js가 1.5초마다 바뀌면 보내는 WS `{type:"state"}`
   (`kiosk_devices.remote_state` JSON) → `GET /api/admin/kiosks/{id}/remote-state` 1.5초 폴링.
+  카메라 칸(scrcpy 카메라)을 쓰는 동안 QR 스캐너는 `remote_cam_hold`(관리자 앱이 20초마다 갱신)로 비켜 두고 닫을 때 `remote_cam_release` -
+  켜짐 기억값(`somang_kiosk_qr_enabled`)은 안 건드리고 갱신이 끊기면 45초 뒤 키오스크가 스스로 다시 켠다(kiosk.js `holdQrForRemoteCamera`).
+  예전 "qr" 토글 방식은 닫기를 안 누르고 나가면 QR이 꺼진 채 남았다(2026-12-20 식당 키오스크).
   adb 키는 dev 서버 `~/.android/adbkey`(태블릿에서 "항상 허용"됨). 태블릿 Tailscale: somangpay-kiosk-1 = 100.114.117.46(USIM·문자 발송, 식당 키오스크),
   kiosk-2 = 100.74.251.29(식당 키오스크1).
   **새 태블릿 ADB 셋업 (2026-12-16)**:
