@@ -1662,7 +1662,7 @@ function addRecentPayment(data) {
   renderRecentPaymentsUI();
 }
 
-// 최근 결제 목록은 화면에 늘 떠 있어 이름 가운데를 별로 가린다(박용준 → 박*준, 남궁민수 → 남**수,
+// 최근 결제 목록은 화면에 늘 떠 있어 이름 가운데를 별로 가린다(박용준 → 박*준, 남궁민수 → 남**수, 길면 4자까지(T**a),
 // 두 글자는 김*). 동명이인 꼬리(이지원B)는 남긴다.
 function maskKioskName(name) {
   const s = String(name || "");
@@ -1672,7 +1672,7 @@ function maskKioskName(name) {
   const ch = Array.from(base);
   if (ch.length <= 1 || s === "회원") return s;
   if (ch.length === 2) return ch[0] + "*" + tail;
-  return ch[0] + "*".repeat(ch.length - 2) + ch[ch.length - 1] + tail;
+  return ch[0] + "*".repeat(Math.min(ch.length - 2, 2)) + ch[ch.length - 1] + tail; // 길어도 최대 4자
 }
 
 function renderRecentPaymentsUI() {
