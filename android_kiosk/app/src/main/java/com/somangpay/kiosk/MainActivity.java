@@ -769,13 +769,22 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         if (isoDep != null) {
             try {
                 isoDep.connect();
-                isoDep.setTimeout(500);
+                isoDep.setTimeout(1000);
+                // HCE 유저앱: SELECT AID -> SP1 토큰. 성공하면 그걸 식별자로 쓴다.
+                byte[] select = {0x00, (byte) 0xA4, 0x04, 0x00, 0x06,
+                        (byte) 0xF0, 0x53, 0x50, 0x41, 0x59, 0x01, 0x00};
+                byte[] resp = isoDep.transceive(select);
+                if (resp != null && resp.length > 2
+                        && resp[resp.length - 2] == (byte) 0x90 && resp[resp.length - 1] == 0x00) {
+                    String payload = new String(resp, 0, resp.length - 2, java.nio.charset.StandardCharsets.US_ASCII);
+                    if (payload.startsWith("SP1.")) hexUid = payload;
+                }
                 byte[] histBytes = isoDep.getHistoricalBytes();
                 byte[] hiBytes = isoDep.getHiLayerResponse();
                 
-                if (histBytes != null && histBytes.length > 2) {
+                if (!hexUid.startsWith("SP1.") && histBytes != null && histBytes.length > 2) {
                     hexUid = "FIXED_HIST_" + bytesToHex(histBytes);
-                } else if (hiBytes != null && hiBytes.length > 2) {
+                } else if (!hexUid.startsWith("SP1.") && hiBytes != null && hiBytes.length > 2) {
                     hexUid = "FIXED_HI_" + bytesToHex(hiBytes);
                 }
                 isoDep.close();
@@ -950,6 +959,20 @@ class KioskWebAppInterface implements Runnable {
     public void reenableNfcReader() {
         // 카메라 종료 후 수신된 요청을 UI 스레드에서 안전하게 실행하여 NFC 리더 재등록
         activity.runOnUiThread(this);
+    }
+
+    // 유저앱 HCE 토큰 키 동기화: 웹앱이 로그인 후 받은 동적 QR 키를 네이티브에 넣어 둔다.
+    @android.webkit.JavascriptInterface
+    public void storeHceKey(long keyId, String secret, double clockOffsetMs) {
+        activity.getSharedPreferences(HceTokenService.PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putLong("key_id", keyId).putString("secret", secret)
+                .putLong("clock_offset_ms", (long) clockOffsetMs).apply();
+    }
+
+    @android.webkit.JavascriptInterface
+    public void clearHceKey() {
+        activity.getSharedPreferences(HceTokenService.PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().clear().apply();
     }
 
     @android.webkit.JavascriptInterface

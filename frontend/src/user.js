@@ -902,6 +902,16 @@ function loadStoredQrKey() {
 
 // 로그인 직후/앱 복귀/QR 화면 열 때/서버 신호 때 - 온라인이면 키가 살아 있는지 보고(없거나 폐기됐으면 새로 받음)
 // 시계도 맞춘다. 오프라인이면 저장된 키로 그대로 계산한다.
+
+function syncHceKey() {
+  try {
+    if (window.AndroidInterface && typeof AndroidInterface.storeHceKey === "function") {
+      if (_qrKey) AndroidInterface.storeHceKey(_qrKey.id, _qrKey.secret, qrClockOffset());
+      else if (typeof AndroidInterface.clearHceKey === "function") AndroidInterface.clearHceKey();
+    }
+  } catch (e) {}
+}
+
 async function loadUserQrCard() {
   _qrKey = loadStoredQrKey();
   try {
@@ -928,6 +938,7 @@ async function loadUserQrCard() {
   } catch (err) {
     _qrOffline = true; // 오프라인 - 저장된 키가 있으면 그걸로 계속 그린다
   }
+  syncHceKey();
   _qrShownStep = null;
   await tickUserQr(true);
 }
@@ -944,7 +955,8 @@ function forgetQrKeyOnLogout(token) {
     fetch(`${API_BASE}/users/me/qr-key/${k.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
   localStorage.removeItem(QR_KEY_STORE);
-  _qrKey = null; _qrShownStep = null; _userQrDataUrl = null;
+  _qrKey = null;
+  syncHceKey(); _qrShownStep = null; _userQrDataUrl = null;
 }
 
 function base32(bytes) {

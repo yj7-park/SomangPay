@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AID F05350415901 = F0 + "SPAY" + 01. category other: 기본 결제 앱 지정 없이 동작. -->
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/app_name"
+    android:requireDeviceUnlock="false">
+    <aid-group android:category="other" android:description="@string/app_name">
+        <aid-filter android:name="F05350415901" />
+    </aid-group>
+</host-apdu-service>
