@@ -1,8 +1,8 @@
 # 회원 앱(com.somangpay.user) Google Play 업로드용 AAB 빌드 - play-store 브랜치 전용(2026-12-18).
 #
 # 운영과 분리: 이 워크플로는 GitHub Release를 만들지 않고, main 브랜치·frontend/·version.json에
-# 아무것도 커밋하지 않는다. 결과물(AAB/APK)은 이 실행의 Artifacts로만 남는다 - Play Console에는
-# 사람이 직접 올린다. 운영 키오스크·관리자·사이드로드 회원 APK를 만드는 release-apk.yml(main 푸시
+# 아무것도 커밋하지 않는다. 결과물(AAB/APK)은 이 실행의 Artifacts로 남고, PLAY_SERVICE_ACCOUNT_JSON
+# 시크릿이 등록돼 있으면 내부 테스트 트랙에 자동 업로드된다(없으면 업로드만 건너뛴다). 운영 키오스크·관리자·사이드로드 회원 APK를 만드는 release-apk.yml(main 푸시
 # 전용)과도 무관하다.
 #
 # versionCode는 1000000 + 실행 번호로, main의 사이드로드 회원 APK(실행 번호 그대로)보다 항상 크다 -
@@ -103,3 +103,27 @@ jobs:
           name: somangpay-user-apk-${{ github.run_number }}
           path: android_kiosk/app/build/outputs/apk/user/release/app-user-release.apk
           retention-days: 30
+
+      # Play 자동 업로드: 서비스 계정 JSON 시크릿이 있을 때만 실행한다.
+      # 시크릿이 없으면 빌드는 성공하고 업로드만 건너뛴다(수동 업로드 경로 유지).
+      - name: Check Play upload secret
+        id: play_secret
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON 시크릿이 없어 Play 자동 업로드를 건너뜁니다."
+          fi
+
+      - name: Upload to Play internal track
+        if: steps.play_secret.outputs.present == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.somangpay.user
+          releaseFiles: android_kiosk/app/build/outputs/bundle/userRelease/app-user-release.aab
+          tracks: internal
+          status: completed
