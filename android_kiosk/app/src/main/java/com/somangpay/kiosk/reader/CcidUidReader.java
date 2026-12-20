@@ -24,6 +24,9 @@ public class CcidUidReader implements Runnable {
     private static final byte RDR_TO_PC_DATA_BLOCK = (byte) 0x80;
 
     private static final byte[] GET_UID_APDU = {(byte) 0xFF, (byte) 0xCA, 0x00, 0x00, 0x00};
+    // HCE 유저앱 SELECT AID(F05350415901) -> SP1 토큰
+    private static final byte[] SELECT_HCE_APDU = {0x00, (byte) 0xA4, 0x04, 0x00, 0x06,
+            (byte) 0xF0, 0x53, 0x50, 0x41, 0x59, 0x01, 0x00};
 
     private static final int POLL_INTERVAL_MS = 300;
     private static final int TRANSFER_TIMEOUT_MS = 1000;
@@ -56,9 +59,10 @@ public class CcidUidReader implements Runnable {
         Log.d(TAG, "CCID polling thread started");
         while (running) {
             try {
-                byte[] uidBytes = requestUid();
-                if (uidBytes != null && uidBytes.length > 0) {
-                    String hexUid = bytesToHex(uidBytes);
+                String token = requestHceToken();
+                byte[] uidBytes = token == null ? requestUid() : null;
+                if (token != null || (uidBytes != null && uidBytes.length > 0)) {
+                    String hexUid = token != null ? token : bytesToHex(uidBytes);
                     if (!hexUid.equals(lastUid)) {
                         lastUid = hexUid;
                         callback.onUidRead(hexUid);
@@ -85,9 +89,20 @@ public class CcidUidReader implements Runnable {
 
     // PC_to_RDR_XfrBlock으로 get-UID APDU를 보내고 RDR_to_PC_DataBlock 응답을 파싱한다.
     // 카드가 없거나 응답이 비정상이면 null을 반환한다(에러가 아닌 "카드 없음" 상태로 취급).
+    private String requestHceToken() {
+        byte[] data = requestApdu(SELECT_HCE_APDU);
+        if (data == null) return null;
+        String payload = new String(data, java.nio.charset.StandardCharsets.US_ASCII);
+        return payload.startsWith("SP1.") ? payload : null;
+    }
+
     private byte[] requestUid() {
+        return requestApdu(GET_UID_APDU);
+    }
+
+    private byte[] requestApdu(byte[] apdu) {
         byte seq = sequence++;
-        byte[] command = buildXfrBlock(GET_UID_APDU, seq);
+        byte[] command = buildXfrBlock(apdu, seq);
 
         int sent = connection.bulkTransfer(endpointOut, command, command.length, TRANSFER_TIMEOUT_MS);
         if (sent < 0) {

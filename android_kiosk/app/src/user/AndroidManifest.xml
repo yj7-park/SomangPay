@@ -1,4 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
 <!-- 회원 플레이버 전용 매니페스트 조각 - main(세 앱 공용) 매니페스트에 병합된다(2026-12-18, play-store 브랜치).
      회원 앱은 Google Play에 올리므로, main에서 물려받는 관리자·키오스크 전용 권한과 컴포넌트를 회원 앱에서만 뺀다.
      그대로 두면 Play 심사에서 막힌다. 키오스크·관리자 APK의 매니페스트는 이 파일과 무관해 그대로다.
@@ -18,6 +17,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
     <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
 
     <!-- http 평문 접속 차단: 회원 앱은 https(운영·dev 모두 정식 인증서)로만 붙는다.
          allowBackup=false: 로그인 토큰이 든 WebView 저장소가 클라우드 백업으로 다른 기기에 복원되지 않게 한다. -->
@@ -44,5 +44,18 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_stat_notify" />
+
+        <!-- HCE 결제 토큰 서비스(키오스크 태깅). -->
+        <service
+            android:name="com.somangpay.kiosk.HceTokenService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/hce_apdu_service" />
+        </service>
     </application>
 </manifest>
