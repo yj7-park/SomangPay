@@ -1866,7 +1866,43 @@ const KIOSK_REMOTE_COMMANDS = {
   screen_on: () => wakeKioskScreen(),
   screensaver_on: () => showKioskScreensaver({ force: true }),
   screensaver_off: () => { hideKioskScreensaver(); markKioskActivity(); },
+  remote_cam_hold: () => holdQrForRemoteCamera(),
+  remote_cam_release: () => releaseQrForRemoteCamera(),
 };
+
+// 원격 조작의 카메라 칸(scrcpy 카메라)이 전면 카메라를 쓰는 동안 QR 스캐너를 잠깐 비켜 준다(2026-12-20).
+// 예전엔 관리자 앱이 "qr" 토글을 보내 켜짐 기억값까지 꺼 버려서, 닫기를 안 누르고 나가면(앱 종료·뒤로가기)
+// QR이 영영 꺼진 채 남았다. 이제 기억값은 그대로 두고, 관리자 앱이 20초마다 갱신하지 않으면 45초 뒤 스스로 다시 켠다.
+let qrSuspendedForRemote = false;
+let qrRemoteHoldTimer = null;
+const QR_REMOTE_HOLD_MS = 45000;
+
+function holdQrForRemoteCamera() {
+  clearTimeout(qrRemoteHoldTimer);
+  qrRemoteHoldTimer = setTimeout(releaseQrForRemoteCamera, QR_REMOTE_HOLD_MS);
+  if (kioskTestMode) return;
+  if (isCameraScanning || isQrStartPending()) {
+    stopCameraScanner({ reason: "원격 조작 카메라 사용" });
+    qrSuspendedForRemote = true;
+  } else if (qrSuspendedForScreenOff || qrSuspendedForScreensaver || qrSuspendedForHidden) {
+    // 화면 끄기·월페이퍼·숨김이 풀릴 때 다시 켜지 않게 원격 쪽으로 넘겨 받는다.
+    qrSuspendedForScreenOff = qrSuspendedForScreensaver = qrSuspendedForHidden = false;
+    qrSuspendedForRemote = true;
+  }
+}
+
+function releaseQrForRemoteCamera() {
+  clearTimeout(qrRemoteHoldTimer);
+  qrRemoteHoldTimer = null;
+  if (!qrSuspendedForRemote) return;
+  qrSuspendedForRemote = false;
+  if (!kioskQrSavedOn()) return; // 그 사이 관리자가 QR을 직접 끈 경우
+  appendDebugLog("[QR 스캐너] 원격 조작 카메라 사용 끝 - QR 스캐너를 다시 켭니다.", "INFO");
+  if (kioskScreenOff) { qrSuspendedForScreenOff = true; return; }
+  if (kioskScreensaverActive) { qrSuspendedForScreensaver = true; return; }
+  if (document.hidden) { qrSuspendedForHidden = true; return; }
+  startCameraScanner(true);
+}
 
 function runKioskRemoteCommand(cmd) {
   const fn = KIOSK_REMOTE_COMMANDS[cmd];
@@ -3092,6 +3128,7 @@ function saveKioskQrEnabled(on) {
 }
 
 function toggleKioskQrScanner() {
+  qrSuspendedForRemote = false;
   // 카메라를 여는 중(권한/장치 대기)에 다시 탭하면 "끄기"로 본다 - 배지가 아직 비활성으로 보여도 곧 켜질
   // 참이었으므로, 다시 켜기를 겹쳐 부르지 않고 진행 중인 시도를 무효로 만든다.
   if (isCameraScanning || isQrStartPending()) {

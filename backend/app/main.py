@@ -3073,7 +3073,7 @@ def admin_kiosk_remote_session(
     return {"url": KIOSK_REMOTE_URL, "ticket": f"{b64(payload)}.{b64(sig)}", "kiosk_name": device.device_name}
 
 
-KIOSK_REMOTE_COMMANDS = {"nfc", "qr", "reload", "pin", "settings", "screen_off", "screen_on", "screensaver_on", "screensaver_off"}
+KIOSK_REMOTE_COMMANDS = {"nfc", "qr", "reload", "pin", "settings", "screen_off", "screen_on", "screensaver_on", "screensaver_off", "remote_cam_hold", "remote_cam_release"}
 
 
 @app.post("/api/admin/kiosks/{device_id}/command")

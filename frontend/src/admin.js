@@ -4724,22 +4724,24 @@ function closeKioskRemote() {
   if (r) {
     r.closed = true;
     clearInterval(r.stateTimer);
+    clearInterval(r.camHoldTimer);
     if (r.onResize) window.removeEventListener("resize", r.onResize);
     try { r.ws && r.ws.close(); } catch (e) {}
-    if (r.qrWasOn) {
-      setTimeout(() => {
-        adminFetch(`${API_BASE}/admin/kiosks/${r.kioskId}/command`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cmd: "qr" })
-        }).catch(() => {});
-      }, 800);
-    }
+    // 카메라를 놓을 틈을 주고 QR을 돌려준다(못 보내도 키오스크가 45초 뒤 스스로 켠다).
+    setTimeout(() => kioskRemoteCamCmd(r.kioskId, "remote_cam_release"), 800);
     try { r.decoder && r.decoder.state !== "closed" && r.decoder.close(); } catch (e) {}
     try { r.cam && r.cam.decoder && r.cam.decoder.state !== "closed" && r.cam.decoder.close(); } catch (e) {}
   }
   const ov = document.getElementById("kiosk-remote-overlay");
   if (ov) ov.remove();
   document.body.classList.remove("kiosk-remote-open");
+}
+
+function kioskRemoteCamCmd(kioskId, cmd) {
+  return adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/command`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cmd })
+  }).catch(() => {});
 }
 
 function kioskRemoteH264Codec(config) {
@@ -4815,18 +4817,15 @@ async function openKioskRemote(kioskId) {
   state.stateTimer = setInterval(loadKioskRemoteState, 1500);
 
   // 키오스크 앱 QR 스캐너가 전면 카메라를 잡고 있으면 scrcpy 카메라가 CAMERA_IN_USE로 죽는다.
-  // 원격 접속 동안만 QR을 끄고(기존 qr 토글 명령 재사용), 닫을 때 원래대로 켠다.
+  // 원격 접속 동안만 QR을 비켜 달라고(remote_cam_hold) 20초마다 갱신하고, 닫을 때 돌려준다. 켜짐 기억값은
+  // 안 건드리고 갱신이 끊기면 키오스크가 45초 뒤 스스로 다시 켠다 - 예전 "qr" 토글은 닫기를 안 누르고
+  // 나가면 QR이 꺼진 채 남았다(2026-12-20).
   try {
     const stRes = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/remote-state`);
     const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
-    if (stData.state && stData.state.qr) {
-      state.qrWasOn = true;
-      await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/command`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cmd: "qr" })
-      });
-      await new Promise(r => setTimeout(r, 1200));
-    }
+    await kioskRemoteCamCmd(kioskId, "remote_cam_hold");
+    state.camHoldTimer = setInterval(() => kioskRemoteCamCmd(kioskId, "remote_cam_hold"), 20000);
+    if (stData.state && stData.state.qr) await new Promise(r => setTimeout(r, 1200));
   } catch (e) { /* QR 상태 확인 실패해도 화면 접속은 계속 */ }
   if (state.closed) return;
 
