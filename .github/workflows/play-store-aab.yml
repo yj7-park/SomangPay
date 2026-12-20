@@ -127,4 +127,3 @@ jobs:
           releaseFiles: android_kiosk/app/build/outputs/bundle/userRelease/app-user-release.aab
           tracks: internal
           status: completed
-          changesNotSentForReview: true
