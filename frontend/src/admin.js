@@ -1482,6 +1482,9 @@ window.onCardReaderModeChanged = function (mode) {
   console.log("🔧 [카드 리더] 활성 모드 변경:", mode);
 };
 
+const PHONE_CARD_REJECT_MSG = "휴대폰은 카드로 등록할 수 없어요. 실물 카드를 대 주세요.";
+function isPhonePayToken(v) { return /^SP1\./i.test((v || "").trim()); }
+
 window.onAndroidNfcScanned = function (rawHexUid) {
   // 카드 스캐너 모달이 열려 있을 때만 반영 - 모달이 닫혀 있으면 관리자가 스캔을 기다리는
   // 상황이 아니므로 스탠바이 상태의 실수 태깅을 조용히 무시한다.
@@ -1491,6 +1494,11 @@ window.onAndroidNfcScanned = function (rawHexUid) {
   adminNfcCooldown = true;
   setTimeout(() => { adminNfcCooldown = false; }, 1000);
 
+  // 등록 화면에선 휴대폰 결제 토큰(SP1.…)을 카드 번호 칸에 넣지 않는다(검색은 SP1 허용)
+  if (scannerMode === "REGISTER" && isPhonePayToken(rawHexUid)) {
+    showAlertModal(PHONE_CARD_REJECT_MSG);
+    return;
+  }
   document.getElementById("admin-card-uid-input").value = rawHexUid;
   triggerDetectionFeedback();
   console.log("⚡ [Android Native App] 하드웨어 카드 리더 스캔 성공:", rawHexUid);
@@ -1509,6 +1517,11 @@ window.onAndroidQrScanned = function (text) {
   const modal = document.getElementById("card-scanner-modal");
   if (!modal || !modal.classList.contains("active") || adminQrCooldown) return;
   adminQrCooldown = true;
+  if (scannerMode === "REGISTER" && isPhonePayToken(text)) {
+    showAlertModal(PHONE_CARD_REJECT_MSG);
+    setTimeout(() => { adminQrCooldown = false; }, 2000);
+    return;
+  }
   document.getElementById("admin-card-uid-input").value = text;
   triggerDetectionFeedback();
   console.log("⚡ [Android Native App] 네이티브 QR 스캔 성공:", text);
@@ -1526,6 +1539,11 @@ window.addEventListener("keydown", (e) => {
     if (adminHidBuffer.length >= 4) {
       const scannedUid = adminHidBuffer.trim();
       currentReaderMode = "USB_HID_KEYBOARD";
+      if (scannerMode === "REGISTER" && isPhonePayToken(scannedUid)) {
+        showAlertModal(PHONE_CARD_REJECT_MSG);
+        adminHidBuffer = "";
+        return;
+      }
       document.getElementById("admin-card-uid-input").value = scannedUid;
       triggerDetectionFeedback();
       console.log("📇 [USB HID 키보드 리더] 스캔 감지:", scannedUid);
@@ -1755,6 +1773,10 @@ async function handleScannerConfirm() {
   }
 
   // REGISTER 모드 (NFC 카드 전용 - QR은 회원가입 시 자동 발급되며 유출 시 "재발급" 버튼으로만 교체)
+  if (isPhonePayToken(cardUid)) {
+    await showAlertModal(PHONE_CARD_REJECT_MSG);
+    return;
+  }
   const { userId } = scannerContext;
   try {
     const res = await adminFetch(`${API_BASE}/admin/cards`, {

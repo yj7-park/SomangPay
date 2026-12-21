@@ -700,6 +700,9 @@ async function getQrNativeDetector() {
   return qrNativeDetector;
 }
 
+const PHONE_CARD_REJECT_MSG = "휴대폰은 카드로 등록할 수 없어요. 실물 카드를 대 주세요.";
+function isPhonePayToken(v) { return /^SP1\./i.test((v || "").trim()); }
+
 function handleDetectedQr(raw) {
   const detectedQr = (raw || "").trim();
   if (!detectedQr || qrScanCooldown) return;
@@ -716,6 +719,12 @@ function handleDetectedQr(raw) {
   const cardUidInput = document.getElementById("kiosk-scanned-card-uid");
   const cardTab = document.getElementById("admin-tab-card");
   if (cardTab && cardTab.style.display !== "none" && cardUidInput) {
+    if (isPhonePayToken(detectedQr)) {
+      appendDebugLog(`💳 [현장 대리 발급] ${PHONE_CARD_REJECT_MSG}`, "WARN");
+      alert(PHONE_CARD_REJECT_MSG);
+      setTimeout(() => { qrScanCooldown = false; }, 3000);
+      return;
+    }
     cardUidInput.value = detectedQr;
     appendDebugLog(`💳 [현장 대리 발급] 카메라 QR 데이터를 발급 입력창에 자동 입력함: ${detectedQr}`, "SUCCESS");
   } else {
@@ -2763,6 +2772,10 @@ async function issueKioskCardToUser() {
     alert("실물 카드를 단말기에 대시거나 카드 번호(UID)를 입력해 주세요.");
     return;
   }
+  if (isPhonePayToken(cardUid)) {
+    alert(PHONE_CARD_REJECT_MSG);
+    return;
+  }
 
   try {
     const res = await kioskAdminFetch(`${API_BASE}/admin/cards`, {
@@ -3187,6 +3200,11 @@ window.onAndroidNfcScanned = function (rawHexUid) {
   const cardUidInput = document.getElementById("kiosk-scanned-card-uid");
   const cardTab = document.getElementById("admin-tab-card");
   if (cardTab && cardTab.style.display !== "none" && cardUidInput) {
+    if (isPhonePayToken(rawHexUid)) {
+      appendDebugLog(`💳 [현장 대리 발급] ${PHONE_CARD_REJECT_MSG}`, "WARN");
+      alert(PHONE_CARD_REJECT_MSG);
+      return;
+    }
     cardUidInput.value = rawHexUid;
     appendDebugLog(`💳 [현장 대리 발급] 실물 카드 UID (${rawHexUid}) 자동 입력됨`, "SUCCESS");
     return;

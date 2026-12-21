@@ -1114,6 +1114,9 @@ async def upsert_nfc_card(
     if req.card_type != "NFC":
         raise HTTPException(status_code=400, detail="이 API는 NFC 카드만 등록할 수 있습니다. QR은 자동 발급/재발급 전용 API를 사용하세요.")
 
+    if req.card_uid.strip().upper().startswith("SP1."):
+        raise HTTPException(status_code=400, detail="휴대폰은 카드로 등록할 수 없어요. 실물 카드를 대 주세요.")
+
     default_name = f"{user.name}의 실물 NFC 카드"
 
     # 이 UID를 다른 회원/다른 타입으로 이미 쓰고 있었다면 그 행은 제거(재할당).
