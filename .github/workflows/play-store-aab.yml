@@ -12,9 +12,8 @@ name: Play Store AAB (user)
 on:
   push:
     branches: [play-store]
-    paths:
-      - "android_kiosk/**"
-      - ".github/workflows/play-store-aab.yml"
+    # main merge 동기화 커밋도 내부 테스트 배포로 이어지도록 paths 필터를 두지 않는다.
+    # versionCode/versionName은 실행 번호로 자동 상향된다(1000000+run_number / 2.0.run_number).
   workflow_dispatch: {}
 
 permissions:
