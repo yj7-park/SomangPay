@@ -482,6 +482,12 @@ public class CardReaderManager {
             UsbInterface iface = device.getInterface(i);
             if (iface.getInterfaceClass() == USB_CLASS_CCID) return iface;
         }
+        // ACR122U가 CCID 클래스로 보고하지 않는 경우 대비: 인터페이스가 하나뿐이니 그걸 쓴다.
+        if (UsbDeviceClassifier.isAcr122u(device) && device.getInterfaceCount() > 0) {
+            Log.w(TAG, "ACR122U without CCID-class interface; using interface 0 (class "
+                    + device.getInterface(0).getInterfaceClass() + ")");
+            return device.getInterface(0);
+        }
         return null;
     }
 

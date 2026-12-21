@@ -3,7 +3,9 @@
      (src/kiosk, src/admin의 AndroidManifest.xml). 이 필터가 있어야 USB 권한 창에
      "이 USB 장치에 항상 사용" 체크박스가 생기고, 한 번 체크하면 OS가 권한을 기억해서
      앱을 켤 때마다 권한 창이 다시 뜨지 않는다(2026-11-24).
-     NFC-X 리더: VID 0x0483(1155) / PID 0x4343(17219) - reader/UsbDeviceClassifier와 동일. -->
+     NFC-X 리더: VID 0x0483(1155) / PID 0x4343(17219) - reader/UsbDeviceClassifier와 동일.
+     ACR122U(CCID, NFC 카드 + 회원 폰 HCE 결제): VID 0x072F(1839) / PID 0x2200(8704) (2026-12-21). -->
 <resources>
     <usb-device vendor-id="1155" product-id="17219" />
+    <usb-device vendor-id="1839" product-id="8704" />
 </resources>

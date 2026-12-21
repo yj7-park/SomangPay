@@ -20,6 +20,11 @@ public class UsbDeviceClassifier {
     private static final int VENDOR_ID_NFC_X = 0x0483;
     private static final int PRODUCT_ID_NFC_X = 0x4343;
 
+    // ACR122U(ACS, PN532 기반 CCID 리더, 2026-12-21 도입 준비). 인터페이스 클래스가 0x0B(CCID)라 아래
+    // 클래스 판별로도 잡히지만, 펌웨어에 따라 벤더 클래스로 보고하는 경우를 대비해 VID/PID로도 CCID로 본다.
+    private static final int VENDOR_ID_ACS = 0x072F;
+    private static final int PRODUCT_ID_ACR122U = 0x2200;
+
     public enum Type {
         CCID,
         HID_KEYBOARD,
@@ -32,6 +37,10 @@ public class UsbDeviceClassifier {
 
         if (device.getVendorId() == VENDOR_ID_NFC_X && device.getProductId() == PRODUCT_ID_NFC_X) {
             return Type.VENDOR_HID_NFC;
+        }
+
+        if (isAcr122u(device)) {
+            return Type.CCID;
         }
 
         for (int i = 0; i < device.getInterfaceCount(); i++) {
@@ -49,6 +58,10 @@ public class UsbDeviceClassifier {
         }
 
         return Type.UNKNOWN;
+    }
+
+    public static boolean isAcr122u(UsbDevice device) {
+        return device != null && device.getVendorId() == VENDOR_ID_ACS && device.getProductId() == PRODUCT_ID_ACR122U;
     }
 
     private UsbDeviceClassifier() {}
