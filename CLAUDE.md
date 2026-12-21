@@ -349,6 +349,23 @@
   `04:EB:AA:13:D4:2A:81` → 키오스크 `04:EB:AA:13`). `VendorHidUidReader.pollForUid`의 UID 길이 공식
   (`dataLength - 15`)이 4바이트 카드 캡처로만 검증된 탓으로 추정. 앱 수정 전까지 백엔드 `services/card_lookup.find_card_by_uid`
   (결제·키오스크 관리자 카드 인증)가 4바이트 UID로 못 찾으면 그 4바이트로 시작하는 7바이트 NFC 카드가 **하나뿐일 때** 그 카드로 본다.
+  반대로 7바이트 UID(ACR122U 등)가 정확히 안 맞으면 NFC-X 키오스크에서 등록돼 **앞 4바이트로 잘려 저장된** NFC 카드를 찾는다.
+- **ACR122U(CCID, VID 0x072F/PID 0x2200) 지원 준비(2026-12-21, 브랜치 `acr122u-hce`, 실기기 미검증)**: 일반 NFC 카드(7바이트 UID 전체)와
+  회원 폰 HCE 결제(회원 앱 `HceTokenService`, SELECT AID `F05350415901` → `SP1.<키 id>.<step>.<코드>`)를 같이 읽는다.
+  `CardReaderManager`는 CCID를 가장 먼저 고르므로 NFC-X와 같이 꽂혀 있으면 ACR122U가 쓰인다. `reader/CcidUidReader`:
+  평소 200ms마다 GetSlotStatus(0x65 → 0x81, bStatus 하위 2비트 0 활성/1 있음/2 없음)로 유무만 보고, 새로 올라오면
+  IccPowerOn → ATR → (저장형 카드 ATR = RID `A0 00 00 03 06`이 아니면) SELECT AID → `SP1.`이면 그 값, 아니면 GET UID(`FF CA 00 00 00`).
+  **올려 둔 동안 한 번만 읽는다** - HCE 토큰은 30초마다 바뀌어 값 비교로 중복을 막으면 폰을 올려 둔 채 칸이 넘어갈 때 두 번 결제된다.
+  없음이 3번(약 0.6초) 이어져야 다음 태그, 읽기 실패는 올려 둔 동안 3번까지. 응답 bSeq 확인(늦게 온 이전 응답 버림), 시간 연장/명령 실패
+  비트, 64바이트 넘는 응답 이어 받기, USB 전송 5번 연속 실패면 세션 종료(재평가). 슬롯 상태가 한 번도 "있음"을 안 주면 1초마다 IccPowerOn을
+  직접 보내 보고, 그게 ATR을 주면 `presence path=POWER_ON_PROBE`로 고정(새 카드 = IccPowerOn, 남아 있음 = GET UID). 정상 리더면
+  `presence path=SLOT_STATUS`. 세션 시작 때 Escape(0x6B)로 `FF 00 52 00 00`(카드 감지 부저 끄기, 키오스크 웹이 이미 소리를 냄),
+  실패하면 첫 카드 때 XfrBlock으로 한 번 더(실패 무시). `usb_device_filter.xml`에 1839/8704 추가(권한 "항상 사용").
+  HCE 폰은 회원 앱이 로그인돼 키(`storeHceKey`)가 있어야 SP1을 준다 - 없으면 폰의 임의 4바이트 UID(보통 `08:…`)가 가서 "등록되지 않은 카드".
+  **실기기 점검**: `adb logcat -s CcidUidReader CardReaderManager` → ① "CCID session started", "buzzer off via Escape: ok"
+  ② 카드 올림 → "presence path=…", "reading card: ATR …", "card UID read: 04:…(7 bytes)" 한 번만 ③ 뗌 → "card removed" ④ 회원 폰(앱 로그인,
+  화면 켜짐) → "HCE token read: SP1…" 한 번만, 30초 넘게 올려 둬도 재발화 없음 ⑤ NFC-X에서 4바이트로 등록된 카드로 결제 되는지(7→4 조회)
+  ⑥ 부저가 울리는지 ⑦ 뽑았다 꽂기 / 앱 재시작 / 화면 끄기·켜기 후에도 읽히는지.
 - QR 스캐너(카메라)는 상단 QR 배지로 켜고 끄며, 그 상태를 기기 localStorage(`somang_kiosk_qr_enabled`)에
   기억해 시작할 때 `restoreKioskQrScanner()`가 다시 켠다(실패해도 알림 없이 로그만).
   설정(PIN 창)에 들어가면 결제 오작동 방지로 카메라를 끄지만, PIN 취소/설정 닫기 때
