@@ -78,17 +78,60 @@ self.addEventListener("push", (event) => {
     : url.startsWith("/kiosk") ? "/icons/icon-192-kiosk.png"
     : "/icons/icon-192-user.png";
 
-  event.waitUntil(
-    self.registration.showNotification(data.title || "소망페이", {
-      body: data.body || "",
-      icon,
-      // 상태바 아이콘은 Android가 실루엣(흰색+투명 알파)만 읽으므로 일반 컬러 아이콘이 아닌
-      // 전용 단색 마스크 이미지를 써야 한다 - 컬러 아이콘을 쓰면 흰 네모로 뭉개져 보인다.
-      badge: "/icons/badge-96.png",
-      data: { url },
-    })
-  );
+  event.waitUntil(showGroupedNotification(data, url, icon));
 });
+
+// 관리자 알림은 종류(category)별로 한 알림에 묶는다(2026-12-20 사용자 요청) - 점심때 결제 발생/충전 완료가
+// 한 건씩 따로 쌓여 잠금화면을 덮었다. 같은 tag의 알림을 새로 띄우면 OS가 기존 것을 교체하므로, 떠 있던
+// 알림에 실어 둔 목록(data.items)에 새 건을 더해 "결제 발생 3건" + 최근 건부터 한 줄씩으로 다시 그린다.
+// 알림을 지우면 다음 건부터 새로 쌓인다. 회원 앱 알림과 category 없는 알림은 예전처럼 한 건씩.
+const GROUP_MAX_ITEMS = 30;
+const GROUP_BODY_LINES = 6;
+
+async function showGroupedNotification(data, url, icon) {
+  const title = data.title || "소망페이";
+  const body = data.body || "";
+  let category = null;
+  try {
+    const parsed = new URL(url, self.location.origin);
+    if (parsed.pathname.startsWith("/admin")) category = parsed.searchParams.get("category");
+  } catch (e) { /* 묶지 않음 */ }
+  const base = { icon, badge: "/icons/badge-96.png" };
+  // 상태바 아이콘(badge)은 Android가 실루엣(흰색+투명 알파)만 읽으므로 전용 단색 마스크 이미지를 쓴다.
+  if (!category) {
+    return self.registration.showNotification(title, { ...base, body, data: { url } });
+  }
+  const tag = `admin-${category}`;
+  let items = [];
+  try {
+    const open = await self.registration.getNotifications({ tag });
+    for (const n of open) {
+      if (n.data && Array.isArray(n.data.items)) items = n.data.items;
+      n.close();
+    }
+  } catch (e) { /* 못 읽으면 이번 건부터 새로 */ }
+  items = [{ title, body, url }, ...items].slice(0, GROUP_MAX_ITEMS);
+  const count = items.length;
+  const lines = items.slice(0, GROUP_BODY_LINES).map(it => it.body);
+  if (count > GROUP_BODY_LINES) lines.push(`외 ${count - GROUP_BODY_LINES}건`);
+  // 여러 건이면 누르면 그 종류의 목록 화면으로(특정 건 대신) - entity_id를 뺀다.
+  let clickUrl = url;
+  if (count > 1) {
+    try {
+      const u = new URL(url, self.location.origin);
+      u.searchParams.delete("entity_id");
+      clickUrl = u.pathname + u.search;
+    } catch (e) { /* 그대로 */ }
+  }
+  return self.registration.showNotification(count > 1 ? `${title} ${count}건` : title, {
+    ...base,
+    body: lines.join("\n"),
+    tag,
+    renotify: true,
+    timestamp: Date.now(),
+    data: { url: clickUrl, items },
+  });
+}
 
 // 알림 클릭 시 이미 열려있는 탭이 있으면 포커스, 없으면 새로 연다. url에는 관리자 알림의 경우
 // send_push_to_admins()가 붙여준 ?category=&entity_id= 쿼리스트링이 실려올 수 있는데(어느

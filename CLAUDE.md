@@ -397,6 +397,9 @@
 - 키오스크 쪽 코드는 그대로(읽은 문자열을 서버로 보낼 뿐). 회원 APK 웹뷰/PWA 모두 https라 `crypto.subtle` 사용 가능.
 - PIN 시도 제한(`register_pin_attempt`)은 **PIN에만** 건다. uvicorn에 `--proxy-headers`가 없어 모든 요청 IP가
   docker 게이트웨이로 같게 보이므로 IP별 제한이 사실상 전역이다 - 계정 로그인은 번호별 키(`admin-login:<phone>`).
+- **관리자 웹푸시 묶기(2026-12-20, `sw.js showGroupedNotification`)**: url이 `/admin?category=…`인 알림은 tag `admin-<category>`로
+  한 알림에 묶는다 - 떠 있던 알림의 `data.items`에 새 건을 더해 "결제 발생 3건" + 최근 건부터 6줄. 여러 건이면 클릭 url에서 entity_id를 뺀다.
+  알림을 지우면 새로 쌓인다. 회원 앱 알림·category 없는 알림은 한 건씩. 관리자 APK 네이티브 알림(`AdminAlertService`)은 아직 한 건씩.
 - 푸시 구독은 `push_subscriptions.audience`(user/admin)로 회원 앱/관리자 앱을 나눈다 - 같은 회원이 두 앱에서
   구독할 수 있게 됐기 때문. `send_push_to_admins`는 audience=admin + 아직 관리자인 계정만.
 - 주의(dev 테스트): 백엔드 기동 때 `_backfill_qr_uuids`가 UUID 형식이 아닌 QR card_uid를 재발급한다 - 가짜 QR
@@ -446,6 +449,9 @@
   (NFC·QR 배지, 새로고침, 화면 고정 자물쇠, 설정, 화면 끄기 - 꺼져 있으면 "화면 켜기")은 adb가 아니라 `POST /api/admin/kiosks/{id}/command {cmd}` → WS
   `{type:"command"}` → kiosk.js `runKioskRemoteCommand`(앱바 버튼과 같은 함수). 버튼 모양은 kiosk.js가 1.5초마다 바뀌면 보내는 WS `{type:"state"}`
   (`kiosk_devices.remote_state` JSON) → `GET /api/admin/kiosks/{id}/remote-state` 1.5초 폴링.
+  카메라 칸(scrcpy 카메라)을 쓰는 동안 QR 스캐너는 `remote_cam_hold`(관리자 앱이 20초마다 갱신)로 비켜 두고 닫을 때 `remote_cam_release` -
+  켜짐 기억값(`somang_kiosk_qr_enabled`)은 안 건드리고 갱신이 끊기면 45초 뒤 키오스크가 스스로 다시 켠다(kiosk.js `holdQrForRemoteCamera`).
+  예전 "qr" 토글 방식은 닫기를 안 누르고 나가면 QR이 꺼진 채 남았다(2026-12-20 식당 키오스크).
   adb 키는 dev 서버 `~/.android/adbkey`(태블릿에서 "항상 허용"됨). 태블릿 Tailscale: somangpay-kiosk-1 = 100.114.117.46(USIM·문자 발송, 식당 키오스크),
   kiosk-2 = 100.74.251.29(식당 키오스크1).
   **새 태블릿 ADB 셋업 (2026-12-16)**:

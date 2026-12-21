@@ -4724,13 +4724,24 @@ function closeKioskRemote() {
   if (r) {
     r.closed = true;
     clearInterval(r.stateTimer);
+    clearInterval(r.camHoldTimer);
     if (r.onResize) window.removeEventListener("resize", r.onResize);
     try { r.ws && r.ws.close(); } catch (e) {}
+    // 카메라를 놓을 틈을 주고 QR을 돌려준다(못 보내도 키오스크가 45초 뒤 스스로 켠다).
+    setTimeout(() => kioskRemoteCamCmd(r.kioskId, "remote_cam_release"), 800);
     try { r.decoder && r.decoder.state !== "closed" && r.decoder.close(); } catch (e) {}
+    try { r.cam && r.cam.decoder && r.cam.decoder.state !== "closed" && r.cam.decoder.close(); } catch (e) {}
   }
   const ov = document.getElementById("kiosk-remote-overlay");
   if (ov) ov.remove();
   document.body.classList.remove("kiosk-remote-open");
+}
+
+function kioskRemoteCamCmd(kioskId, cmd) {
+  return adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/command`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cmd })
+  }).catch(() => {});
 }
 
 function kioskRemoteH264Codec(config) {
@@ -4766,6 +4777,13 @@ async function openKioskRemote(kioskId) {
       <button type="button" class="kiosk-remote-close" onclick="closeKioskRemote()">닫기</button>
     </div>
     <div class="kiosk-remote-stage" id="kiosk-remote-stage">
+     <div class="kiosk-remote-split" id="kiosk-remote-split">
+      <div class="kiosk-remote-pane kiosk-remote-camera-pane" id="kiosk-remote-camera-pane">
+        <span class="kiosk-remote-pane-label">카메라</span>
+        <canvas id="kiosk-remote-camera-canvas" class="kiosk-remote-canvas"></canvas>
+        <div id="kiosk-remote-camera-status" class="kiosk-remote-camera-status">카메라 연결 중…</div>
+      </div>
+      <div class="kiosk-remote-pane kiosk-remote-screen-pane" id="kiosk-remote-screen-pane">
       <div class="kiosk-remote-device" id="kiosk-remote-device">
         <canvas id="kiosk-remote-canvas" class="kiosk-remote-canvas"></canvas>
         <div class="kiosk-remote-nav">
@@ -4774,6 +4792,8 @@ async function openKioskRemote(kioskId) {
           <button type="button" title="뒤로" onclick="kioskRemoteSend({t:'back'})">${KR_ICONS.back}</button>
         </div>
       </div>
+      </div>
+     </div>
       <div class="kiosk-remote-actions" id="kiosk-remote-actions"></div>
       <div id="kiosk-remote-status" class="kiosk-remote-status">접속권을 받는 중…</div>
     </div>
@@ -4781,16 +4801,33 @@ async function openKioskRemote(kioskId) {
   document.body.appendChild(ov);
   document.body.classList.add("kiosk-remote-open");
 
-  const state = { ws: null, decoder: null, config: null, width: 0, height: 0, closed: false, gotFrame: false, kioskId };
+  const state = { ws: null, decoder: null, config: null, width: 0, height: 0, closed: false, gotFrame: false, kioskId,
+                  cam: { decoder: null, config: null, width: 0, height: 0, gotFrame: false } };
   kioskRemote = state;
   const canvas = document.getElementById("kiosk-remote-canvas");
   const ctx = canvas.getContext("2d");
+  const camCanvas = document.getElementById("kiosk-remote-camera-canvas");
+  const camCtx = camCanvas.getContext("2d");
+  setupKioskCameraZoom(document.getElementById("kiosk-remote-camera-pane"), camCanvas);
   state.onResize = () => fitKioskRemote();
   window.addEventListener("resize", state.onResize);
   fitKioskRemote();
   renderKioskRemoteActions(null);
   loadKioskRemoteState();
   state.stateTimer = setInterval(loadKioskRemoteState, 1500);
+
+  // 키오스크 앱 QR 스캐너가 전면 카메라를 잡고 있으면 scrcpy 카메라가 CAMERA_IN_USE로 죽는다.
+  // 원격 접속 동안만 QR을 비켜 달라고(remote_cam_hold) 20초마다 갱신하고, 닫을 때 돌려준다. 켜짐 기억값은
+  // 안 건드리고 갱신이 끊기면 키오스크가 45초 뒤 스스로 다시 켠다 - 예전 "qr" 토글은 닫기를 안 누르고
+  // 나가면 QR이 꺼진 채 남았다(2026-12-20).
+  try {
+    const stRes = await adminFetch(`${API_BASE}/admin/kiosks/${kioskId}/remote-state`);
+    const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
+    await kioskRemoteCamCmd(kioskId, "remote_cam_hold");
+    state.camHoldTimer = setInterval(() => kioskRemoteCamCmd(kioskId, "remote_cam_hold"), 20000);
+    if (stData.state && stData.state.qr) await new Promise(r => setTimeout(r, 1200));
+  } catch (e) { /* QR 상태 확인 실패해도 화면 접속은 계속 */ }
+  if (state.closed) return;
 
   let session;
   try {
@@ -4803,30 +4840,37 @@ async function openKioskRemote(kioskId) {
   }
   if (state.closed) return;
 
-  const makeDecoder = () => new VideoDecoder({
+  const makeDecoder = (st, cv, cx, isCam) => new VideoDecoder({
     output: frame => {
       if (state.closed) { frame.close(); return; }
-      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-        canvas.width = frame.displayWidth;
-        canvas.height = frame.displayHeight;
-        state.width = frame.displayWidth;
-        state.height = frame.displayHeight;
+      if (cv.width !== frame.displayWidth || cv.height !== frame.displayHeight) {
+        cv.width = frame.displayWidth;
+        cv.height = frame.displayHeight;
+        st.width = frame.displayWidth;
+        st.height = frame.displayHeight;
         fitKioskRemote();
       }
-      state.width = frame.displayWidth;
-      state.height = frame.displayHeight;
-      ctx.drawImage(frame, 0, 0);
+      st.width = frame.displayWidth;
+      st.height = frame.displayHeight;
+      cx.drawImage(frame, 0, 0);
       frame.close();
-      if (!state.gotFrame) { state.gotFrame = true; kioskRemoteSetStatus(""); }
+      if (!st.gotFrame) {
+        st.gotFrame = true;
+        if (isCam) {
+          const cs = document.getElementById("kiosk-remote-camera-status");
+          if (cs) cs.style.display = "none";
+        } else kioskRemoteSetStatus("");
+      }
     },
     error: err => {
       console.warn("remote decoder error", err);
-      state.decoder = null;
-      state.decoderErrored = true;
-      state.needKey = true;
-      state.errorCount = (state.errorCount || 0) + 1;
-      if (state.errorCount > 5) {
-        state.unsupported = true;
+      st.decoder = null;
+      st.decoderErrored = true;
+      st.needKey = true;
+      st.errorCount = (st.errorCount || 0) + 1;
+      if (isCam) return;
+      if (st.errorCount > 5) {
+        st.unsupported = true;
         kioskRemoteSetStatus("화면 영상을 풀지 못했어요. 닫고 다시 열어 주세요.", true);
         return;
       }
@@ -4838,7 +4882,7 @@ async function openKioskRemote(kioskId) {
   ws.binaryType = "arraybuffer";
   state.ws = ws;
   ws.onopen = () => {
-    ws.send(JSON.stringify({ ticket: session.ticket }));
+    ws.send(JSON.stringify({ ticket: session.ticket, camera: true }));
     kioskRemoteSetStatus("태블릿에 연결하는 중…");
   };
   ws.onmessage = ev => {
@@ -4849,61 +4893,69 @@ async function openKioskRemote(kioskId) {
       if (m.type === "status") kioskRemoteSetStatus(m.text, false);
       else if (m.type === "error") kioskRemoteSetStatus(m.text, true);
       else if (m.type === "meta") { state.width = m.width; state.height = m.height; fitKioskRemote(); kioskRemoteSetStatus("화면을 받는 중…"); }
+      else if (m.type === "camera_meta") { state.cam.width = m.width; state.cam.height = m.height; fitKioskRemote(); }
+      else if (m.type === "camera_error") {
+        const cs = document.getElementById("kiosk-remote-camera-status");
+        if (cs) cs.textContent = m.text || "카메라를 열지 못했어요";
+      }
       return;
     }
     const buf = ev.data;
-    const dv = new DataView(buf);
+    const tag = new Uint8Array(buf, 0, 1)[0];
+    const isCam = tag === 1;
+    const st = isCam ? state.cam : state;
+    const dv = new DataView(buf, 1);
     const hi = dv.getUint32(0);
     const lo = dv.getUint32(4);
     const size = dv.getUint32(8);
-    const data = new Uint8Array(buf, 12, size);
+    const data = new Uint8Array(buf, 13, size);
     const isConfig = (hi & 0x80000000) !== 0;
     const isKey = (hi & 0x40000000) !== 0;
-    if (state.unsupported) return;
+    if (st.unsupported) return;
     if (isConfig) {
-      state.config = data.slice();
-      const codec = kioskRemoteH264Codec(state.config);
-      try { state.decoder && state.decoder.state !== "closed" && state.decoder.close(); } catch (e) {}
-      state.decoder = null;
+      st.config = data.slice();
+      const codec = kioskRemoteH264Codec(st.config);
+      try { st.decoder && st.decoder.state !== "closed" && st.decoder.close(); } catch (e) {}
+      st.decoder = null;
       // 지원 여부를 먼저 확인한다(H.264 디코더가 없는 브라우저는 configure가 계속 실패해 오류가 쌓였다).
       VideoDecoder.isConfigSupported({ codec, optimizeForLatency: true }).then(r => {
         if (state.closed) return;
         if (!r.supported) {
-          state.unsupported = true;
+          st.unsupported = true;
           kioskRemoteSetStatus("이 브라우저는 원격 화면 영상(H.264)을 풀 수 없어요. Chrome이나 관리자 앱에서 열어 주세요.", true);
           try { ws.close(); } catch (e) {}
           return;
         }
-        state.decoder = makeDecoder();
-        state.decoder.configure({ codec, optimizeForLatency: true });
-        state.needKey = true;
-        kioskRemoteSend({ t: "reset" });
+        st.decoder = makeDecoder(st, isCam ? camCanvas : canvas, isCam ? camCtx : ctx, isCam);
+        st.decoder.configure({ codec, optimizeForLatency: true });
+        st.needKey = true;
+        if (!isCam) kioskRemoteSend({ t: "reset" });
       }).catch(() => {});
       return;
     }
-    if (!state.decoder || state.decoder.state !== "configured") {
-      if (state.decoder === null && state.config && !state.decoderErrored) return; // 지원 확인 중
-      if (state.config) {
-        state.decoder = makeDecoder();
-        state.decoder.configure({ codec: kioskRemoteH264Codec(state.config), optimizeForLatency: true });
-        state.needKey = true;
+    if (!st.decoder || st.decoder.state !== "configured") {
+      if (st.decoder === null && st.config && !st.decoderErrored) return; // 지원 확인 중
+      if (st.config) {
+        st.decoder = makeDecoder(st, isCam ? camCanvas : canvas, isCam ? camCtx : ctx, isCam);
+        st.decoder.configure({ codec: kioskRemoteH264Codec(st.config), optimizeForLatency: true });
+        st.needKey = true;
       } else return;
     }
-    if (state.needKey && !isKey) return;
+    if (st.needKey && !isKey) return;
     let payload = data;
-    if (isKey && state.config) {
-      payload = new Uint8Array(state.config.length + data.length);
-      payload.set(state.config, 0);
-      payload.set(data, state.config.length);
+    if (isKey && st.config) {
+      payload = new Uint8Array(st.config.length + data.length);
+      payload.set(st.config, 0);
+      payload.set(data, st.config.length);
     }
-    state.needKey = false;
+    st.needKey = false;
     // 디코더가 밀리면(느린 기기) 다음 키 프레임까지 건너뛰어 지연이 쌓이지 않게 한다.
-    if (state.decoder.decodeQueueSize > 8 && !isKey) { state.needKey = true; kioskRemoteSend({ t: "reset" }); return; }
+    if (st.decoder.decodeQueueSize > 8 && !isKey) { st.needKey = true; if (!isCam) kioskRemoteSend({ t: "reset" }); return; }
     const pts = (hi & 0x3fffffff) * 4294967296 + lo;
     try {
-      state.decoder.decode(new EncodedVideoChunk({ type: isKey ? "key" : "delta", timestamp: pts, data: payload }));
+      st.decoder.decode(new EncodedVideoChunk({ type: isKey ? "key" : "delta", timestamp: pts, data: payload }));
     } catch (e) {
-      state.needKey = true;
+      st.needKey = true;
     }
   };
   ws.onclose = () => {
@@ -4961,6 +5013,82 @@ const KR_ICONS = {
   power: KR_SVG('<path d="M12 3v8"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/>'),
 };
 
+
+// 카메라 칸 확대: 핀치/휠 줌(1~4배), 확대 시 드래그 이동, 더블탭/더블클릭 리셋.
+// 카메라 캔버스 transform만 바꾸므로 화면 칸과 원격 조작 좌표에는 영향이 없다.
+function setupKioskCameraZoom(pane, canvas) {
+  if (!pane || !canvas) return;
+  let scale = 1, tx = 0, ty = 0;
+  const pointers = new Map();
+  let pinchDist = 0, pinchScale = 1, lastTap = 0, moved = false;
+  const clamp = () => {
+    scale = Math.min(4, Math.max(1, scale));
+    const maxX = Math.max(0, (canvas.clientWidth * scale - pane.clientWidth) / 2);
+    const maxY = Math.max(0, (canvas.clientHeight * scale - pane.clientHeight) / 2);
+    tx = Math.min(maxX, Math.max(-maxX, tx));
+    ty = Math.min(maxY, Math.max(-maxY, ty));
+    if (scale === 1) { tx = 0; ty = 0; }
+  };
+  const apply = () => {
+    clamp();
+    canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    pane.style.cursor = scale > 1 ? "grab" : "";
+  };
+  const zoomAt = (cx, cy, next) => {
+    const rect = pane.getBoundingClientRect();
+    const px = cx - rect.left - rect.width / 2;
+    const py = cy - rect.top - rect.height / 2;
+    const prev = scale;
+    scale = Math.min(4, Math.max(1, next));
+    if (prev > 0) { tx = px - (px - tx) * (scale / prev); ty = py - (py - ty) * (scale / prev); }
+    apply();
+  };
+  pane.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+  }, { passive: false });
+  pane.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    moved = false;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      pinchScale = scale;
+    }
+    pane.setPointerCapture(e.pointerId);
+  });
+  pane.addEventListener("pointermove", (e) => {
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinchScale * dist / pinchDist);
+    } else if (pointers.size === 1 && scale > 1) {
+      tx += dx; ty += dy; apply();
+    }
+  });
+  const release = (e) => {
+    const wasSingle = pointers.size === 1;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchDist = 0;
+    if (wasSingle && !moved && e.type === "pointerup") {
+      const now = Date.now();
+      if (now - lastTap < 350) {
+        if (scale > 1) { scale = 1; tx = 0; ty = 0; apply(); }
+        else zoomAt(e.clientX, e.clientY, 2);
+        lastTap = 0;
+      } else lastTap = now;
+    }
+  };
+  pane.addEventListener("pointerup", release);
+  pane.addEventListener("pointercancel", release);
+  pane.addEventListener("dblclick", (e) => e.preventDefault());
+}
+
 // 영상 + 내비게이션 바를 화면에 맞춘다(비율 유지, 내비게이션 바는 영상 폭 그대로 바로 아래).
 function fitKioskRemote() {
   const r = kioskRemote;
@@ -4970,13 +5098,21 @@ function fitKioskRemote() {
   if (!r || !stage || !canvas || !device) return;
   const w = r.width || 1280, h = r.height || 800;
   const navH = 44;
-  const actions = document.getElementById("kiosk-remote-actions");
-  const actH = actions ? actions.offsetHeight : 0;
-  const availW = stage.clientWidth - 8, availH = stage.clientHeight - navH - actH - 12;
+  const screenPane = document.getElementById("kiosk-remote-screen-pane");
+  const camPane = document.getElementById("kiosk-remote-camera-pane");
+  const camCanvas = document.getElementById("kiosk-remote-camera-canvas");
+  const availW = (screenPane ? screenPane.clientWidth : stage.clientWidth) - 8;
+  const availH = (screenPane ? screenPane.clientHeight : stage.clientHeight) - navH - 8;
   const scale = Math.max(0.05, Math.min(availW / w, availH / h));
   canvas.style.width = `${Math.floor(w * scale)}px`;
   canvas.style.height = `${Math.floor(h * scale)}px`;
   device.style.width = `${Math.floor(w * scale)}px`;
+  if (camPane && camCanvas) {
+    const cw = (r.cam && r.cam.width) || 1280, ch = (r.cam && r.cam.height) || 720;
+    const cs = Math.max(0.05, Math.min((camPane.clientWidth - 8) / cw, (camPane.clientHeight - 8) / ch));
+    camCanvas.style.width = `${Math.floor(cw * cs)}px`;
+    camCanvas.style.height = `${Math.floor(ch * cs)}px`;
+  }
 }
 
 async function loadKioskRemoteState() {
