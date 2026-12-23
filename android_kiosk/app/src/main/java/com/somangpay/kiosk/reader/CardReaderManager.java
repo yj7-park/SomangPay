@@ -393,7 +393,9 @@ public class CardReaderManager {
             evaluateAndActivate();
             return;
         }
-        resetInterfaceState(connection, ccidInterface);
+        // CCID(ACR122U)에는 SET_INTERFACE를 보내지 않는다(2026-12-24 실기기): ACR122U(펌웨어 2.14)는 이 요청에
+        // 실패(setInterface=false)하고, 그 직후 첫 bulk OUT부터 즉시 실패해 5초마다 세션을 다시 여는 고리에 빠졌다.
+        // 토글 초기화(resetInterfaceState)는 NFC-X(벤더 HID) 쪽에만 쓴다.
 
         UsbEndpoint endpointIn = null;
         UsbEndpoint endpointOut = null;
