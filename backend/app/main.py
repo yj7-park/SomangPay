@@ -10,7 +10,7 @@ import secrets
 import time
 import uuid
 from typing import List, Optional
-from fastapi import FastAPI, Depends, HTTPException, status, Body, Header, Request, WebSocket, WebSocketDisconnect, Query, Response, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, status, Body, Header, Request, WebSocket, WebSocketDisconnect, Query, Response, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -1770,7 +1770,7 @@ def check_payment_card(req: schemas.PaymentRequest, db: Session = Depends(get_db
     return {"ok": True}
 
 @app.post("/api/payments/pay", response_model=schemas.PaymentResponse)
-async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends(get_db)):
+async def process_nfc_payment(req: schemas.PaymentRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """UC-01 & UC-08: 무인 단말기 듀얼 결제 승인 및 기본 결제 30초 중복 결제 방지 API"""
     outcome = await run_in_threadpool(_process_nfc_payment_sync, db, req)
     if outcome[0] == "confirm_required":
@@ -1786,24 +1786,35 @@ async def process_nfc_payment(req: schemas.PaymentRequest, db: Session = Depends
     await notify_user(user.id, ["me", "qr"])  # qr: 회원 앱이 바로 다음 QR로 넘어간다
     if wallet.id != user.id:
         await notify_user(wallet.id, ["me"])
-    # 관리자에게는 "결제 발생", 결제한 회원 본인에게는 결제 확인 푸시를 같은 스레드에서 순차 발송
-    # (동기 네트워크 호출이라 이벤트 루프를 막지 않도록 threadpool로 - 둘 다 같은 db 세션을 쓰므로
-    # 병렬이 아니라 순차로 돌린다).
+    # 관리자에게는 "결제 발생", 결제한 회원 본인에게는 결제 확인 푸시. 키오스크 응답을 먼저 보내고
+    # 푸시는 응답 뒤 백그라운드에서 보낸다(2026-12-24): 예전엔 푸시(관리자 구독 수만큼 + 회원)를 다
+    # 보낸 뒤에 응답해서 "감사합니다"까지 1.4초 넘게 걸렸다. 요청 세션은 응답 뒤 닫히므로 값만 미리
+    # 뽑아 두고 새 세션으로 보낸다.
+    summary = ', '.join(item_summaries)
+    payer_id, payer_name = user.id, user.name
+    wallet_id, wallet_balance = wallet.id, wallet.credit_balance
+
     def _send_payment_pushes():
-        send_push_to_admins(
-            db, "결제 발생",
-            f"{user.name}님 {total_amount:,}원 결제 ({', '.join(item_summaries)})", category="payment", entity_id=user.id
-        )
-        send_push_to_user(
-            db, user.id, "결제 완료",
-            f"{total_amount:,}원이 결제되었습니다 ({', '.join(item_summaries)}) - 잔액 {wallet.credit_balance:,}원"
-        )
-        if wallet.id != user.id:
-            send_push_to_user(
-                db, wallet.id, "가족 결제",
-                f"{user.name}님이 {total_amount:,}원 결제했어요 ({', '.join(item_summaries)}) - 잔액 {wallet.credit_balance:,}원"
+        push_db = SessionLocal()
+        try:
+            send_push_to_admins(
+                push_db, "결제 발생",
+                f"{payer_name}님 {total_amount:,}원 결제 ({summary})", category="payment", entity_id=payer_id
             )
-    await run_in_threadpool(_send_payment_pushes)
+            send_push_to_user(
+                push_db, payer_id, "결제 완료",
+                f"{total_amount:,}원이 결제되었습니다 ({summary}) - 잔액 {wallet_balance:,}원"
+            )
+            if wallet_id != payer_id:
+                send_push_to_user(
+                    push_db, wallet_id, "가족 결제",
+                    f"{payer_name}님이 {total_amount:,}원 결제했어요 ({summary}) - 잔액 {wallet_balance:,}원"
+                )
+        except Exception as e:
+            print(f"[payment push] failed: {e}")
+        finally:
+            push_db.close()
+    background_tasks.add_task(_send_payment_pushes)
     await notify_admins_alert(
         "결제 발생", f"{user.name}님 {total_amount:,}원 결제 ({', '.join(item_summaries)})",
         category="payment", entity_id=user.id

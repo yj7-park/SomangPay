@@ -350,7 +350,7 @@
   (`dataLength - 15`)이 4바이트 카드 캡처로만 검증된 탓으로 추정. 앱 수정 전까지 백엔드 `services/card_lookup.find_card_by_uid`
   (결제·키오스크 관리자 카드 인증)가 4바이트 UID로 못 찾으면 그 4바이트로 시작하는 7바이트 NFC 카드가 **하나뿐일 때** 그 카드로 본다.
   반대로 7바이트 UID(ACR122U 등)가 정확히 안 맞으면 NFC-X 키오스크에서 등록돼 **앞 4바이트로 잘려 저장된** NFC 카드를 찾는다.
-- **ACR122U(CCID, VID 0x072F/PID 0x2200) 지원 준비(2026-12-21, 브랜치 `acr122u-hce`, 실기기 미검증)**: 일반 NFC 카드(7바이트 UID 전체)와
+- **ACR122U(CCID, VID 0x072F/PID 0x2200) 지원(2026-12-24 APK 1.0.59, 식당 키오스크 15556에서 카드·회원 폰 HCE 결제 실기기 확인)**: 일반 NFC 카드(7바이트 UID 전체)와
   회원 폰 HCE 결제(회원 앱 `HceTokenService`, SELECT AID `F05350415901` → `SP1.<키 id>.<step>.<코드>`)를 같이 읽는다.
   `CardReaderManager`는 CCID를 가장 먼저 고르므로 NFC-X와 같이 꽂혀 있으면 ACR122U가 쓰인다. `reader/CcidUidReader`:
   평소 200ms마다 GetSlotStatus(0x65 → 0x81, bStatus 하위 2비트 0 활성/1 있음/2 없음)로 유무만 보고, 새로 올라오면
@@ -366,6 +366,10 @@
   ② 카드 올림 → "presence path=…", "reading card: ATR …", "card UID read: 04:…(7 bytes)" 한 번만 ③ 뗌 → "card removed" ④ 회원 폰(앱 로그인,
   화면 켜짐) → "HCE token read: SP1…" 한 번만, 30초 넘게 올려 둬도 재발화 없음 ⑤ NFC-X에서 4바이트로 등록된 카드로 결제 되는지(7→4 조회)
   ⑥ 부저가 울리는지 ⑦ 뽑았다 꽂기 / 앱 재시작 / 화면 끄기·켜기 후에도 읽히는지.
+  **CCID엔 SET_INTERFACE를 보내지 않는다**: 1.0.57까지는 NFC-X용 토글 초기화(`resetInterfaceState`)를 CCID에도 보냈는데 ACR122U(펌웨어 2.14)가
+  거부(false)한 직후 첫 bulk OUT부터 즉시 실패 → 5초마다 세션 재시작 고리였다. 이제 벤더 HID에만 쓴다.
+- **결제 응답 속도(2026-12-24)**: `/api/payments/pay`가 관리자·회원 웹푸시를 다 보낸 뒤 응답해서 태그 → "감사합니다"가 1.4초 넘게 걸렸다.
+  이제 푸시는 FastAPI `BackgroundTasks`로 응답 뒤에 새 `SessionLocal()` 세션으로 보낸다(요청 세션은 응답 뒤 닫힘 - ORM 객체 대신 값만 넘길 것).
 - QR 스캐너(카메라)는 상단 QR 배지로 켜고 끄며, 그 상태를 기기 localStorage(`somang_kiosk_qr_enabled`)에
   기억해 시작할 때 `restoreKioskQrScanner()`가 다시 켠다(실패해도 알림 없이 로그만).
   설정(PIN 창)에 들어가면 결제 오작동 방지로 카메라를 끄지만, PIN 취소/설정 닫기 때
