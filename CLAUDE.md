@@ -371,6 +371,9 @@
   **응답 밀림 복구**: 세션을 전송 도중 닫은 뒤(화면 끄기 등) ACR122U 응답이 명령 2개씩 늦게 나오는 상태가 됐다(로그 `discard stale ... bSeq 4 (want 0)`
   뒤 타임아웃 반복, 뽑았다 꽂아야 풀림, IN 비우기로는 안 나옴 - 다음 명령을 보내야 나온다). `exchange`가 늦은 응답을 받고 150ms 안에 내 응답이 없으면
   GetSlotStatus를 더 보내(최대 4개) 밀어낸다(`realigned cmd ... after N pump(s)` 로그).
+  밀어내기만으론 리더 상태가 계속 꼬여 없는 카드(ATR `3B 00`)가 잡혀서, 1.0.61부터 세션 시작 때와 늦은 응답이 쌓일 때 **CCID ABORT**(클래스 요청 0x01 +
+  `PC_to_RDR_Abort` 0x72, 같은 bSeq)로 리더를 동기화하고(`resync (...)` 로그), 전송 실패 5번이면 숨은 `resetDevice()`를 한 번 시도한다. 원인 차단으로
+  세션을 닫을 때 CCID 폴링 스레드는 interrupt하지 않고 최대 2.5초 기다린다(카드 명령 최대 2초라 700ms면 전송 도중에 닫혔다).
 - **결제 응답 속도(2026-12-24)**: `/api/payments/pay`가 관리자·회원 웹푸시를 다 보낸 뒤 응답해서 태그 → "감사합니다"가 1.4초 넘게 걸렸다.
   이제 푸시는 FastAPI `BackgroundTasks`로 응답 뒤에 새 `SessionLocal()` 세션으로 보낸다(요청 세션은 응답 뒤 닫힘 - ORM 객체 대신 값만 넘길 것).
 - QR 스캐너(카메라)는 상단 QR 배지로 켜고 끄며, 그 상태를 기기 localStorage(`somang_kiosk_qr_enabled`)에

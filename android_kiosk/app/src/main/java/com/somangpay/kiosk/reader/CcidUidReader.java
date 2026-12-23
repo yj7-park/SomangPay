@@ -43,6 +43,7 @@ public class CcidUidReader implements Runnable {
     private static final byte PC_TO_RDR_GET_SLOT_STATUS = 0x65;
     private static final byte PC_TO_RDR_ESCAPE = 0x6B;
     private static final byte PC_TO_RDR_XFR_BLOCK = 0x6F;
+    private static final byte PC_TO_RDR_ABORT = 0x72;
     private static final byte RDR_TO_PC_DATA_BLOCK = (byte) 0x80;
     private static final byte RDR_TO_PC_SLOT_STATUS = (byte) 0x81;
     private static final byte RDR_TO_PC_ESCAPE = (byte) 0x83;
@@ -117,6 +118,7 @@ public class CcidUidReader implements Runnable {
         Log.d(TAG, "CCID thread started (iface " + usbInterface.getId()
                 + ", IN mps " + endpointIn.getMaxPacketSize() + ", OUT mps " + endpointOut.getMaxPacketSize() + ")");
         drainIn();
+        resync("session start");
         disableBuzzer();
 
         while (running) {
@@ -129,6 +131,7 @@ public class CcidUidReader implements Runnable {
                 Log.w(TAG, "USB I/O failure " + ioFailures + "/" + MAX_CONSECUTIVE_IO_FAILURES + ": " + e.getMessage());
                 if (ioFailures >= MAX_CONSECUTIVE_IO_FAILURES) {
                     Log.e(TAG, "Too many USB failures, ending CCID session");
+                    tryUsbReset();
                     running = false;
                     callback.onSessionFailed();
                     return;
@@ -395,6 +398,10 @@ public class CcidUidReader implements Runnable {
     // 요청 하나를 보내고 같은 bSeq의 최종 응답을 받는다. 이전에 타임아웃난 명령의 늦은 응답(다른 bSeq)은 버리고,
     // 시간 연장 요청(bmCommandStatus=2)이면 최종 응답이 올 때까지 다시 읽는다.
     private Response exchange(byte type, byte[] payload, byte p7, int timeoutMs) throws UsbIoException {
+        return exchange(type, payload, p7, timeoutMs, true);
+    }
+
+    private Response exchange(byte type, byte[] payload, byte p7, int timeoutMs, boolean allowResync) throws UsbIoException {
         byte seq = sequence++;
         byte[] cmd = new byte[HEADER_LEN + payload.length];
         cmd[0] = type;
@@ -416,12 +423,19 @@ public class CcidUidReader implements Runnable {
         // 기다리면 영원히 타임아웃(USB를 뽑았다 꽂아야 풀림). 늦은 응답을 받았는데 내 응답이 바로 안 오면 가벼운
         // GetSlotStatus를 하나 더 보내 밀린 응답을 밀어낸다. 그 GetSlotStatus의 응답은 다음 명령 때 늦은 응답으로 버려진다.
         boolean sawStale = false;
+        boolean resynced = !allowResync;
         int pumps = 0;
         for (int i = 0; i < MAX_STALE_OR_EXTENSION_READS; i++) {
             byte[] msg;
             try {
                 msg = readMessage(sawStale ? REALIGN_READ_TIMEOUT_MS : timeoutMs);
             } catch (UsbIoException e) {
+                if (sawStale && !resynced) {
+                    // 표준 복구: CCID ABORT로 리더의 밀린 응답을 비우고, 이 명령은 실패로 돌려 다음 폴링에서 다시 한다.
+                    resynced = true;
+                    resync("stale responses");
+                    throw new UsbIoException(String.format("cmd 0x%02X lost behind stale responses (resynced)", type));
+                }
                 if (sawStale && pumps < MAX_REALIGN_PUMPS) {
                     pumps++;
                     sendPump();
@@ -448,6 +462,44 @@ public class CcidUidReader implements Runnable {
             return r;
         }
         throw new UsbIoException(String.format("no final response for cmd 0x%02X bSeq %d", type, seq & 0xFF));
+    }
+
+    // CCID 표준 동기화 복구(CCID 1.1 §5.3.1): ABORT 클래스 요청 + 같은 bSeq의 PC_to_RDR_Abort를 보내면 리더가 진행 중이던
+    // 명령과 밀린 응답을 버리고 Abort에 대한 SlotStatus를 돌려준다. 세션 시작 때(앞 세션이 전송 도중 닫혔을 수 있음)와
+    // 늦은 응답이 쌓였을 때 부른다. 결과는 로그로만 남긴다.
+    private void resync(String why) {
+        byte s = sequence++;
+        int ctrl = connection.controlTransfer(0x21, 0x01, ((s & 0xFF) << 8), usbInterface.getId(), null, 0, 500);
+        byte[] cmd = new byte[HEADER_LEN];
+        cmd[0] = PC_TO_RDR_ABORT;
+        cmd[6] = s;
+        int sent = connection.bulkTransfer(endpointOut, cmd, cmd.length, STATUS_TIMEOUT_MS);
+        int skipped = 0;
+        boolean found = false;
+        if (sent == cmd.length) {
+            for (int i = 0; i < 10; i++) {
+                byte[] msg;
+                try {
+                    msg = readMessage(REALIGN_READ_TIMEOUT_MS);
+                } catch (UsbIoException e) {
+                    break;
+                }
+                if (msg[0] == RDR_TO_PC_SLOT_STATUS && msg[6] == s) { found = true; break; }
+                skipped++;
+            }
+        }
+        drainIn();
+        Log.d(TAG, "resync (" + why + "): ABORT ctrl=" + ctrl + " bulk=" + sent + " abortReply=" + found + " skipped=" + skipped);
+    }
+
+    // 마지막 수단: USB 포트 리셋(숨은 API, 뽑았다 꽂기와 비슷). 재열거되면 권한을 다시 받아야 할 수 있다.
+    private void tryUsbReset() {
+        try {
+            Object ok = connection.getClass().getMethod("resetDevice").invoke(connection);
+            Log.w(TAG, "USB resetDevice() -> " + ok);
+        } catch (Throwable t) {
+            Log.w(TAG, "USB resetDevice() unavailable: " + t);
+        }
     }
 
     // 응답 밀림을 밀어내는 GetSlotStatus(응답은 기다리지 않는다).

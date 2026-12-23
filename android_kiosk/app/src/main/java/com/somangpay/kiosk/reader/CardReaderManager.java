@@ -41,6 +41,7 @@ public class CardReaderManager {
     private static final long VENDOR_HID_WATCHDOG_INTERVAL_MS = 2_000L;
     private static final long VENDOR_HID_STUCK_THRESHOLD_MS = 4_000L;
     private static final long STOP_JOIN_TIMEOUT_MS = 700L;
+    private static final long CCID_STOP_JOIN_TIMEOUT_MS = 2_500L;
     // 권한 창을 띄운 뒤 이 시간 안에 다시 평가(onResume 등)가 오면 창이 아직 떠 있거나 결과가
     // 오는 중이라고 보고 같은 요청을 또 보내지 않는다 - 겹쳐 뜨는 권한 창 방지.
     private static final long PERMISSION_DIALOG_GRACE_MS = 15_000L;
@@ -471,9 +472,13 @@ public class CardReaderManager {
     // 닫으면 위의 토글 어긋남이 생긴다. 드라이버가 전송 타임아웃을 안 지키는 기기가 있어(워치독 참고)
     // 무한정 기다리지 않고 짧게만 기다린다(onPause가 메인 스레드라서).
     private static void joinQuietly(Thread t) {
+        joinQuietly(t, STOP_JOIN_TIMEOUT_MS);
+    }
+
+    private static void joinQuietly(Thread t, long timeoutMs) {
         if (t == null || t == Thread.currentThread()) return;
         try {
-            t.join(STOP_JOIN_TIMEOUT_MS);
+            t.join(timeoutMs);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
@@ -499,8 +504,9 @@ public class CardReaderManager {
             activeCcidReader = null;
         }
         if (ccidThread != null) {
-            ccidThread.interrupt();
-            joinQuietly(ccidThread);
+            // interrupt하지 않고(잠자던 폴링만 깨우면 곧장 다음 전송을 시작할 수 있음) 지금 하던 명령·응답 한 쌍이 끝날 때까지
+            // 기다린다. 카드 명령은 최대 2초라 700ms로는 전송 도중에 닫혀 ACR122U 응답이 밀리는 상태가 됐다(2026-12-24).
+            joinQuietly(ccidThread, CCID_STOP_JOIN_TIMEOUT_MS);
             ccidThread = null;
         }
         if (activeCcidConnection != null) {
