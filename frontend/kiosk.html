@@ -145,13 +145,15 @@
           <!-- 테스트 모드 전용: 실제 카메라 없이 결제 결과를 시뮬레이션하는 오버레이 -->
           <div id="kiosk-camera-test-overlay" style="display: none; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; position: absolute; inset: 0; z-index: 20; background: rgba(9,14,26,0.94); padding: 0.6rem; text-align: center; overflow-y: auto;">
             <div style="color: #fbbf24; font-weight: 800; font-size: 0.9em;">🧪 테스트 모드 — 결제 시뮬레이션</div>
-            <div id="kiosk-test-mode-btn-grid" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; width: 100%;">
+            <div id="kiosk-test-mode-btn-grid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; width: 100%;">
               <!-- #redesign(사용자 피드백: "초록/빨강 버튼들이 안예쁘다") - 대각선 2톤
                    그라디언트 대신 플랫 단색. 성공/경고/오류 3색 구분 자체는 시뮬레이션
                    결과를 한눈에 구별하는 용도라 의미 있어서 유지. -->
               <button class="btn-action btn-primary" style="min-height: 44px; font-size: 0.82em; padding: 0.4rem; white-space: normal !important; background: var(--accent-emerald);" onclick="simulateKioskPayment('SUCCESS')">✅ 결제 성공</button>
               <button class="btn-action btn-primary" style="min-height: 44px; font-size: 0.82em; padding: 0.4rem; white-space: normal !important; background: var(--accent-amber); color: #000;" onclick="simulateKioskPayment('INSUFFICIENT_BALANCE')">⚠️ 잔액 부족</button>
               <button class="btn-action btn-primary" style="min-height: 44px; font-size: 0.82em; padding: 0.4rem; white-space: normal !important; background: var(--accent-danger);" onclick="simulateKioskPayment('UNREGISTERED_CARD')">❌ 미등록 카드</button>
+              <!-- 휴대폰 NFC(HCE) 결제 코드가 폐기된 키라 거절된 경우(2026-12-24) -->
+              <button class="btn-action btn-primary" style="min-height: 44px; font-size: 0.82em; padding: 0.4rem; white-space: normal !important; background: var(--accent-danger);" onclick="simulateKioskPayment('HCE_STALE_KEY')">📱 휴대폰 정보 만료</button>
             </div>
           </div>
         </div>
@@ -470,6 +472,6 @@
        통일(#redesign) - formatHistoryTime(), kiosk.js의 loadRecentPaymentsHistory/
        addRecentPayment 참고. -->
   <script src="src/history-render.js?v=20260831_2306"></script>
-  <script src="src/kiosk.js?v=20261222_1500"></script>
+  <script src="src/kiosk.js?v=20261224_0200"></script>
 </body>
 </html>

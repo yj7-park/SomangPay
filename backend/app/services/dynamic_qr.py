@@ -12,7 +12,7 @@ QR 내용: "SP1.<키 id>.<step>.<코드 10자>" (코드 = HMAC-SHA256(secret, "<
 다시 받지 않는다(조건부 UPDATE라 동시에 두 키오스크에 비춰도 한 번만). 그래서 결제 직후 앱은 다음 칸
 (step+1) 코드를 미리 그린다. 관리자 앱 회원 검색은 읽기만 하므로 소비하지 않는다.
 
-키는 회원당 최대 MAX_KEYS개(새로 받으면 오래된 것부터 폐기). 로그아웃·비밀번호 변경·관리자 "QR 초기화"·
+키는 회원당 최대 MAX_KEYS개(새로 받으면 가장 오래 안 쓴 것부터 폐기). 로그아웃·비밀번호 변경·관리자 "QR 초기화"·
 정지/비활성 때 폐기한다.
 """
 import base64
@@ -59,14 +59,18 @@ def make_code(secret: str, key_id: int, step: int) -> str:
 
 
 def issue_key(db: Session, user: models.User) -> models.UserQrKey:
-    """이 기기용 새 키. 회원당 MAX_KEYS개를 넘으면 오래된 것부터 폐기."""
+    """이 기기용 새 키. 회원당 MAX_KEYS개를 넘으면 가장 오래 안 쓴 것(마지막 결제, 없으면 발급 시각)부터 폐기.
+
+    예전엔 발급 순서로 폐기해서, 다른 기기에서 키를 하나 받는 순간 한 번도 안 쓴 키 둘은 남고 휴대폰 NFC(HCE)
+    결제에 매일 쓰던 키가 폐기됐다(2026-12-24 식당 키오스크 "QR을 읽을 수 없어요").
+    """
     now = datetime.datetime.utcnow()
     active = (
         db.query(models.UserQrKey)
         .filter(models.UserQrKey.user_id == user.id, models.UserQrKey.revoked_at.is_(None))
-        .order_by(models.UserQrKey.id.desc())
         .all()
     )
+    active.sort(key=lambda k: (k.last_used_at or k.created_at or datetime.datetime.min, k.id), reverse=True)
     for old in active[MAX_KEYS - 1:]:
         old.revoked_at = now
     key = models.UserQrKey(user_id=user.id, secret=secrets.token_hex(32), last_step=0, created_at=now)

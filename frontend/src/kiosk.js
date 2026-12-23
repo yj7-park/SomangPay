@@ -1345,6 +1345,9 @@ function simulateKioskPayment(outcome) {
     triggerWarningEdgeGlow();
     playSpeech("잔액이 부족합니다.");
     showModal(false, { title: "잔액이 부족해요", message: "충전이 필요합니다." });
+  } else if (outcome === "HCE_STALE_KEY") {
+    appendDebugLog(`🧪 [테스트 모드] 휴대폰 NFC 결제 정보 만료 시뮬레이션`, "WARN");
+    showHceRefreshFailure();
   } else if (outcome === "UNREGISTERED_CARD") {
     appendDebugLog(`🧪 [테스트 모드] 미등록 카드 시뮬레이션`, "WARN");
     triggerErrorEdgeGlow();
@@ -1407,7 +1410,7 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
         const data = await res.json().catch(() => ({}));
         const detail = data.detail || "결제 실패";
         appendDebugLog(`카드 확인 실패(메뉴 미선택): ${detail}`, "ERROR");
-        showCardRejected(detail);
+        showCardRejected(detail, cardUid);
         return;
       }
     } catch (e) {
@@ -1462,7 +1465,7 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
 
       // ─── 미등록 카드 / 비활성화 식별자 ───
       if (isUnregisteredCardDetail(detail)) {
-        showCardRejected(detail);
+        showCardRejected(detail, cardUid);
       }
       // ─── 잔액 부족 ───
       else if (detail.includes("잔액")) {
@@ -1473,7 +1476,7 @@ async function triggerKioskPayment(cardUid, forceConfirm = false) {
       }
       // ─── 그 외: 카드/QR 거절은 정의된 안내, 나머지는 일반 실패 ───
       else {
-        showCardRejected(detail);
+        showCardRejected(detail, cardUid);
       }
 
       isKioskPaymentProcessing = false;
@@ -1551,10 +1554,32 @@ function showGenericPaymentFailure() {
   showModal(false, { title: "결제에 실패했어요", message: "잠시 후 다시 시도해 주세요." });
 }
 
+// 카드 리더(ACR122U)로 들어온 휴대폰 NFC 결제 코드(HCE, "SP1.")인지 기억해 둔다 - 카메라 QR과 문자열이 같아서
+// 거절 안내를 구분하려면 어디서 왔는지 알아야 한다.
+const hceTagUids = new Set();
+function rememberHceTag(uid) {
+  if (typeof uid !== "string" || !uid.toUpperCase().startsWith("SP1.")) return;
+  hceTagUids.add(uid);
+  if (hceTagUids.size > 20) hceTagUids.delete(hceTagUids.values().next().value);
+}
+function isHceTag(uid) {
+  return hceTagUids.has(uid);
+}
+
+// 휴대폰 NFC 결제 코드가 거절됨(폐기된 키·시간 지난 코드 등) - 휴대폰에 저장된 결제 정보가 오래된 것이라
+// 회원 앱을 한 번 열어야 새로 받는다(2026-12-24 사용자 문구: TTS "결제에 실패했습니다." + 두 줄).
+function showHceRefreshFailure() {
+  playSpeech("결제에 실패했습니다.");
+  triggerErrorEdgeGlow();
+  showModal(false, { title: "결제에 실패했습니다.", message: "앱을 실행하여 정보를 갱신해주세요." });
+}
+
 // 카드/QR 자체가 거절된 경우 - 결제 응답과 메뉴 미선택 때 카드 확인이 같이 쓴다. 서버가 정한 문구 중
 // 미등록 카드 / 예전·시간 지난 QR / 이용이 안 열린 회원만 따로 안내하고, 나머지는 일반 실패로.
-function showCardRejected(detail) {
-  if (isUnregisteredCardDetail(detail)) {
+function showCardRejected(detail, cardUid) {
+  if (cardUid && isHceTag(cardUid) && detail.includes("QR")) {
+    showHceRefreshFailure();
+  } else if (isUnregisteredCardDetail(detail)) {
     playSpeech("등록되지 않은 카드입니다.");
     triggerErrorEdgeGlow();
     showModal(false, { title: "등록되지 않은 카드예요", message: "사무실에서 카드를 등록해 주세요." });
@@ -3191,6 +3216,7 @@ window.onAndroidNfcScanned = function (rawHexUid) {
 
   // 결제 API 응답(네트워크 왕복)을 기다리지 않고, 태그 인식 즉시 진동+삑 소리로 피드백
   triggerKioskDetectionFeedback();
+  rememberHceTag(rawHexUid);
 
   appendDebugLog(`⚡ [Android Native App] 하드웨어 레벨 NFC 태그 스캔 성공!`, "SUCCESS");
   appendDebugLog(`  ├─ 💳 원시 하드웨어 UID (Raw Hex): ${rawHexUid}`, "WARN");
