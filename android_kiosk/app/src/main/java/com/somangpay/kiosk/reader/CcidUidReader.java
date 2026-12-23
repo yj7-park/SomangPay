@@ -71,7 +71,9 @@ public class CcidUidReader implements Runnable {
     private static final long FALLBACK_PROBE_INTERVAL_MS = 1_000L;
     private static final int STATUS_TIMEOUT_MS = 500;
     private static final int CARD_TIMEOUT_MS = 2_000;            // PowerOn / APDU(폰 HCE 응답 포함)
-    private static final int MAX_STALE_OR_EXTENSION_READS = 6;
+    private static final int MAX_STALE_OR_EXTENSION_READS = 16;
+    private static final int MAX_REALIGN_PUMPS = 4;               // 응답 밀림 복구용 GetSlotStatus 최대 개수(명령 하나당)
+    private static final int REALIGN_READ_TIMEOUT_MS = 150;
 
     private enum PresencePath { UNKNOWN, SLOT_STATUS, POWER_ON_PROBE }
 
@@ -409,8 +411,24 @@ public class CcidUidReader implements Runnable {
             throw new UsbIoException(String.format("bulk OUT cmd 0x%02X returned %d/%d", type, sent, cmd.length));
         }
 
+        // 응답 밀림 복구(2026-12-24 실기기): 세션을 전송 도중에 닫은 뒤(화면 끄기 등) ACR122U 응답이 명령 2개씩 늦게
+        // 나오는 상태가 됐다 - 매 명령마다 앞 명령의 응답만 오고 내 응답은 다음 명령을 보내야 나와서, 늦은 응답을 버리고
+        // 기다리면 영원히 타임아웃(USB를 뽑았다 꽂아야 풀림). 늦은 응답을 받았는데 내 응답이 바로 안 오면 가벼운
+        // GetSlotStatus를 하나 더 보내 밀린 응답을 밀어낸다. 그 GetSlotStatus의 응답은 다음 명령 때 늦은 응답으로 버려진다.
+        boolean sawStale = false;
+        int pumps = 0;
         for (int i = 0; i < MAX_STALE_OR_EXTENSION_READS; i++) {
-            byte[] msg = readMessage(timeoutMs);
+            byte[] msg;
+            try {
+                msg = readMessage(sawStale ? REALIGN_READ_TIMEOUT_MS : timeoutMs);
+            } catch (UsbIoException e) {
+                if (sawStale && pumps < MAX_REALIGN_PUMPS) {
+                    pumps++;
+                    sendPump();
+                    continue;
+                }
+                throw e;
+            }
             Response r = new Response();
             r.type = msg[0];
             r.status = msg[7];
@@ -419,15 +437,26 @@ public class CcidUidReader implements Runnable {
             if (msg[6] != seq) {
                 Log.d(TAG, String.format("discard stale response type 0x%02X bSeq %d (want %d)",
                         msg[0], msg[6] & 0xFF, seq & 0xFF));
+                sawStale = true;
                 continue;
             }
             if (r.commandStatus() == CMD_TIME_EXTENSION) {
                 Log.d(TAG, String.format("time extension requested for cmd 0x%02X (BWI x%d)", type, r.error & 0xFF));
                 continue;
             }
+            if (pumps > 0) Log.d(TAG, String.format("realigned cmd 0x%02X after %d pump(s)", type, pumps));
             return r;
         }
         throw new UsbIoException(String.format("no final response for cmd 0x%02X bSeq %d", type, seq & 0xFF));
+    }
+
+    // 응답 밀림을 밀어내는 GetSlotStatus(응답은 기다리지 않는다).
+    private void sendPump() throws UsbIoException {
+        byte[] cmd = new byte[HEADER_LEN];
+        cmd[0] = PC_TO_RDR_GET_SLOT_STATUS;
+        cmd[6] = sequence++;
+        int sent = connection.bulkTransfer(endpointOut, cmd, cmd.length, STATUS_TIMEOUT_MS);
+        if (sent != cmd.length) throw new UsbIoException("bulk OUT pump returned " + sent);
     }
 
     // CCID 메시지 하나를 다 받을 때까지 읽는다(헤더의 dwLength로 총 길이를 알고, 64바이트 패킷 여러 개로 오면 이어 붙임).

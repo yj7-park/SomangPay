@@ -368,6 +368,9 @@
   ⑥ 부저가 울리는지 ⑦ 뽑았다 꽂기 / 앱 재시작 / 화면 끄기·켜기 후에도 읽히는지.
   **CCID엔 SET_INTERFACE를 보내지 않는다**: 1.0.57까지는 NFC-X용 토글 초기화(`resetInterfaceState`)를 CCID에도 보냈는데 ACR122U(펌웨어 2.14)가
   거부(false)한 직후 첫 bulk OUT부터 즉시 실패 → 5초마다 세션 재시작 고리였다. 이제 벤더 HID에만 쓴다.
+  **응답 밀림 복구**: 세션을 전송 도중 닫은 뒤(화면 끄기 등) ACR122U 응답이 명령 2개씩 늦게 나오는 상태가 됐다(로그 `discard stale ... bSeq 4 (want 0)`
+  뒤 타임아웃 반복, 뽑았다 꽂아야 풀림, IN 비우기로는 안 나옴 - 다음 명령을 보내야 나온다). `exchange`가 늦은 응답을 받고 150ms 안에 내 응답이 없으면
+  GetSlotStatus를 더 보내(최대 4개) 밀어낸다(`realigned cmd ... after N pump(s)` 로그).
 - **결제 응답 속도(2026-12-24)**: `/api/payments/pay`가 관리자·회원 웹푸시를 다 보낸 뒤 응답해서 태그 → "감사합니다"가 1.4초 넘게 걸렸다.
   이제 푸시는 FastAPI `BackgroundTasks`로 응답 뒤에 새 `SessionLocal()` 세션으로 보낸다(요청 세션은 응답 뒤 닫힘 - ORM 객체 대신 값만 넘길 것).
 - QR 스캐너(카메라)는 상단 QR 배지로 켜고 끄며, 그 상태를 기기 localStorage(`somang_kiosk_qr_enabled`)에
